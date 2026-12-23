@@ -52,6 +52,16 @@ void dc_beam_onto(ColWorld* col);
  * near. Up to 4 a frame. */
 void dc_beam(shz_vec3_t from, shz_vec3_t dir, float half_angle, float length);
 
+/* A light on what it touches, and nothing else: no darkness round it, so it
+ * needs neither dc_beam_dark() nor .beams. The dc_beam_onto() world in the
+ * cone from from along dir (unit), half_angle radians either side, is made
+ * brighter, up to twice as bright (strength 1), in a clear round pool that
+ * fades out by length. rgb 0xRRGGBB tints it. Far cheaper than dc_beam() on
+ * a world: keep length to what it needs, the cost goes with the area. 8KB of
+ * VRAM. Up to 4 a frame. */
+void dc_beam_light(shz_vec3_t from, shz_vec3_t dir, float half_angle, float length,
+                   uint32_t rgb, float strength);
+
 /* The beam seen in the air: a shaft of light, added over what is behind it,
  * from from (a lamp: the torch's lens) along dir, r0 wide there and
  * spreading half_angle radians either side, fading out by length. rgb
@@ -59,7 +69,7 @@ void dc_beam(shz_vec3_t from, shz_vec3_t dir, float half_angle, float length);
  * start: it fades in from there (so the bit by a held torch, filling the
  * view, is left out). Drawn as soft glows along its middle facing the
  * camera, so it reads as lit haze, thickest down the middle, not a cone.
- * 8KB of VRAM. Up to 4 a frame, after dc_beam_dark(). */
+ * 8KB of VRAM. Up to 4 a frame, after dc_beam_dark() if that is used. */
 void dc_beam_shaft(shz_vec3_t from, shz_vec3_t dir, float r0, float half_angle, float start,
                    float length, uint32_t rgb, float strength);
 

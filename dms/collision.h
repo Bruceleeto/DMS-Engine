@@ -71,8 +71,9 @@ shz_vec3_t   col_move(ColWorld* w, shz_vec3_t from, shz_vec3_t to, float radius)
 shz_vec3_t   col_move_walls(ColWorld* w, shz_vec3_t from, shz_vec3_t to, float radius);
 /* col_move_walls for something on its feet at feet_y that steps up to step
  * high: a wall that, where it touches, is no higher than that (a kerb, a
- * stair) is walked up instead of pushed off. Set its height from the floor
- * after (col_ground). */
+ * stair) is walked up instead of pushed off, and one starting more than four
+ * radii above to (a beam overhead) is walked under. Set its height from the
+ * floor after (col_ground). */
 shz_vec3_t   col_move_steps(ColWorld* w, shz_vec3_t to, float radius, float feet_y, float step);
 ColGroundHit col_ground(ColWorld* w, shz_vec3_t origin, float max_dist);
 ColRayHit  col_raycast(ColWorld* w, shz_vec3_t org, shz_vec3_t dir, float max_dist);
@@ -88,6 +89,10 @@ void       col_free(ColWorld* w);
  * light). A triangle is in every cell it touches. */
 void       col_cell_at(ColWorld* w, float x, float z, int* gx, int* gz);
 int        col_cell_tris(ColWorld* w, int gx, int gz, ColTri* out, int max);
+/* Triangles in the grid cells under a cone (from, along dir, its radius
+ * growing by spread a unit, length long), each one once. Up to max. */
+int        col_tris_under_cone(ColWorld* w, shz_vec3_t from, shz_vec3_t dir, float spread,
+                               float length, ColTri* out, int max);
 
 /* ================================================================ */
 #ifdef COLLISION_IMPLEMENTATION
@@ -590,6 +595,8 @@ static shz_vec3_t col_move_ex(ColWorld* w, shz_vec3_t to, float radius, bool wal
                     }
                     shz_vec3_t closest = col_closest_on_tri(&ct, resolved);
                     if (closest.y <= top_y) continue;   /* a step, walked up */
+                    /* On foot, a beam or lintel over his head is not in the way */
+                    if (top_y > -1e30f && closest.y > resolved.y + 4.0f * radius) continue;
                     shz_vec3_t diff = shz_vec3_sub(resolved, closest);
                     if (walls) diff.y = 0.0f;
 
@@ -792,6 +799,47 @@ int col_cell_tris(ColWorld* w, int gx, int gz, ColTri* out, int max) {
     if (!cell) return 0;
     int n = (int)cell->count < max ? (int)cell->count : max;
     for (int i = 0; i < n; i++) col_tri_get(w, w->tri_refs[cell->start + i], &out[i]);
+    return n;
+}
+
+int col_tris_under_cone(ColWorld* w, shz_vec3_t from, shz_vec3_t dir, float spread,
+                        float length, ColTri* out, int max) {
+    if (!w) return 0;
+    float ex = from.x + dir.x * length, ez = from.z + dir.z * length, r = spread * length;
+    int x0 = col_cell_x(w, col_minf(from.x, ex - r)), x1 = col_cell_x(w, col_maxf(from.x, ex + r));
+    int z0 = col_cell_z(w, col_minf(from.z, ez - r)), z1 = col_cell_z(w, col_maxf(from.z, ez + r));
+    /* From above it is a wedge, unless it points nearly straight up or down */
+    float flat = dir.x * dir.x + dir.z * dir.z, open = flat - spread * spread;
+    float side = open > 0.05f ? spread / shz_sqrtf(open) : 0.0f;
+    float ux = 0.0f, uz = 0.0f, slack = w->cell_size * 0.75f;
+    if (side > 0.0f) {
+        float k = shz_inv_sqrtf(flat);
+        ux = dir.x * k; uz = dir.z * k;
+        slack *= shz_sqrtf(1.0f + side * side);
+    }
+    ColTriRef seen[512];            /* told apart by where they are, before being read */
+    memset(seen, 0, sizeof seen);
+    int n = 0;
+    for (int gz = z0; gz <= z1; gz++)
+        for (int gx = x0; gx <= x1; gx++) {
+            if (side > 0.0f) {
+                float cx = w->min_x + (gx + 0.5f) * w->cell_size - from.x;
+                float cz = w->min_z + (gz + 0.5f) * w->cell_size - from.z;
+                float along = cx * ux + cz * uz, off = cx * uz - cz * ux;
+                if (fabsf(off) > along * side + slack) continue;
+            }
+            const ColCell* cell = col_find_cell(w, gx, gz);
+            if (!cell) continue;
+            for (int i = 0; i < cell->count; i++) {
+                ColTriRef ref = w->tri_refs[cell->start + i];
+                uint32_t h = col_hash((uint32_t)(ref >> 5) * 2 + (uint32_t)(ref & 1)) >> 23;
+                while (seen[h] && seen[h] != ref) h = (h + 1) & 511;
+                if (seen[h]) continue;
+                if (n >= max || n >= 384) return n;
+                seen[h] = ref;
+                col_tri_get(w, ref, &out[n++]);
+            }
+        }
     return n;
 }
 

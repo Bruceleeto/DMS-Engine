@@ -39,6 +39,7 @@ static struct {
     Beam b[BEAMS];
     DCCamera shaft_cam;
     int shafts;
+    uint32_t shaft_frame;       /* the frame they are for */
     Shaft s[BEAMS];
 } g;
 
@@ -713,6 +714,7 @@ static void shaft_draw(void* user) {
 
 void dc_beam_shaft(shz_vec3_t from, shz_vec3_t dir, float r0, float half_angle, float start,
                    float length, uint32_t rgb, float strength) {
+    if (g.shaft_frame != dc_frame_count()) { g.shafts = 0; g.shaft_frame = dc_frame_count(); }
     if (g.shafts >= BEAMS || strength <= 0.0f) return;
     if (!g.shafts) {
         const DCCamera* cam = dc_get_camera();
@@ -723,6 +725,189 @@ void dc_beam_shaft(shz_vec3_t from, shz_vec3_t dir, float r0, float half_angle, 
     if (start < 0.0f) start = 0.0f;
     if (start >= length) return;
     g.s[g.shafts++] = (Shaft){ from, unit(dir), r0, half_angle, start, length, strength, rgb };
+}
+
+/* ================================================================
+ * dc_beam_light: the world's triangles in the cone, cut to it, drawn again
+ * as frame + frame * picture. A picture thrown by a lamp is not one the PVR
+ * can map across a big triangle (its perspective is the camera's), so they
+ * are sliced at set distances from the lamp, each LIGHT_SLICE times the one
+ * before: across a slice it is near enough right, and two triangles with an
+ * edge in common are cut at the same places along it.
+ * ================================================================ */
+
+#define POOL        64          /* the pool's picture, this wide */
+#define POOL_NEAR   0.12f       /* nothing nearer the lamp is lit */
+#define LIGHT_SLICE 1.5f
+#define LIGHT_TRIS  256         /* the world's triangles under one light */
+#define LIGHT_DRAWN 512         /* triangles drawn a frame */
+
+typedef struct {
+    shz_vec3_t from, dir;
+    float half, length, strength;
+    uint32_t rgb;
+} Light;
+
+static struct {
+    DCCamera cam;
+    uint32_t frame;
+    int n;
+    Light l[BEAMS];
+} g_lights;
+
+static pvr_ptr_t g_pool;
+static alignas(32) pvr_poly_hdr_t g_pool_hdr;
+
+static bool pool_make(void) {
+    if (g_pool) return true;
+    static bool failed;
+    if (failed) return false;
+    DC_VRAM_TAG_TEX("beam pool", POOL, POOL, "RGB565");
+    g_pool = pvr_mem_malloc(POOL * POOL * 2);
+    if (!g_pool) { failed = true; printf("dc_beam: no VRAM for the light\n"); return false; }
+    alignas(32) static uint16_t px[POOL * POOL];
+    for (int y = 0; y < POOL; y++)
+        for (int x = 0; x < POOL; x++) {
+            float fx = (x + 0.5f) / (POOL / 2) - 1.0f, fy = (y + 0.5f) / (POOL / 2) - 1.0f;
+            float d = sqrtf(fx * fx + fy * fy);
+            /* Even inside, a little more in the middle, and a clear rim:
+             * black, so nothing added, before the picture's edge */
+            float rim = clampf((0.95f - d) / 0.13f);
+            rim = rim * rim * (3.0f - 2.0f * rim);
+            float v = rim * (0.62f + 0.38f * expf(-d * d * 5.0f));
+            px[y * POOL + x] = rgb565(v, v, v);
+        }
+    pvr_txr_load(px, g_pool, sizeof px);
+    pvr_poly_cxt_t cxt;
+    pvr_poly_cxt_txr(&cxt, PVR_LIST_TR_POLY, PVR_TXRFMT_RGB565 | PVR_TXRFMT_NONTWIDDLED,
+                     POOL, POOL, g_pool, PVR_FILTER_BILINEAR);
+    cxt.gen.culling = PVR_CULLING_NONE;
+    cxt.gen.shading = PVR_SHADE_GOURAUD;
+    cxt.txr.env = PVR_TXRENV_MODULATE;
+    cxt.txr.uv_clamp = PVR_UVCLAMP_UV;
+    cxt.blend.src = PVR_BLEND_DESTCOLOR;
+    cxt.blend.dst = PVR_BLEND_ONE;
+    cxt.depth.comparison = PVR_DEPTHCMP_GEQUAL;
+    cxt.depth.write = PVR_DEPTHWRITE_DISABLE;
+    pvr_poly_compile(&g_pool_hdr, &cxt);
+    return true;
+}
+
+/* A corner as the lamp sees it: across, up, out from it; and out from the camera */
+typedef struct { float x, y, z, cam; } Corner;
+#define CORNERS 12
+
+/* What of a polygon is on the side of a plane where a.x*x + .. + d >= 0 */
+static int cut(const Corner* in, int n, Corner* out, float ax, float ay, float az, float ac, float d) {
+    int m = 0;
+    for (int i = 0; i < n; i++) {
+        const Corner *p = &in[i], *q = &in[i + 1 < n ? i + 1 : 0];
+        float dp = p->x * ax + p->y * ay + p->z * az + p->cam * ac + d;
+        float dq = q->x * ax + q->y * ay + q->z * az + q->cam * ac + d;
+        if (dp >= 0.0f && m < CORNERS) out[m++] = *p;
+        if ((dp >= 0.0f) != (dq >= 0.0f) && m < CORNERS) {
+            float t = dp / (dp - dq);
+            out[m++] = (Corner){ p->x + (q->x - p->x) * t, p->y + (q->y - p->y) * t,
+                                 p->z + (q->z - p->z) * t, p->cam + (q->cam - p->cam) * t };
+        }
+    }
+    return m;
+}
+
+static void lights_draw(void* user) {
+    (void)user;
+    if (!g_col || !pool_make()) return;
+    const DCCamera* cam = &g_lights.cam;
+    pvr_dr_state_t* dr = dc_dr_state();
+    dc_send_hdr(dr, &g_pool_hdr);
+    shz_xmtrx_load_4x4((shz_mat4x4_t*)dc_camera_get_pv(cam));
+    shz_sincos_t cy = shz_sincosf(cam->yaw), cp = shz_sincosf(cam->pitch);
+    shz_vec3_t ahead = shz_vec3_init(cy.sin * cp.cos, -cp.sin, cy.cos * cp.cos);
+    static ColTri tris[LIGHT_TRIS];
+    int left = LIGHT_DRAWN;
+
+    for (int i = 0; i < g_lights.n; i++) {
+        const Light* l = &g_lights.l[i];
+        float t = tanf(l->half);
+        shz_vec3_t bu = unit(cross(l->dir, fabsf(l->dir.y) < 0.9f ? shz_vec3_init(0, 1, 0) : shz_vec3_init(1, 0, 0)));
+        shz_vec3_t bv = cross(l->dir, bu);
+        float cr = ((l->rgb >> 16) & 255) * l->strength, cg = ((l->rgb >> 8) & 255) * l->strength,
+              cb = (l->rgb & 255) * l->strength;
+        int n = col_tris_under_cone(g_col, l->from, l->dir, t, l->length, tris, LIGHT_TRIS);
+        for (int j = 0; j < n; j++) {
+            const ColTri* tr = &tris[j];
+            shz_vec3_t o = sub(tr->v0, l->from);
+            /* Lit from the side the camera sees */
+            shz_vec3_t nrm = cross(tr->edge1, tr->edge2);
+            if ((dot3(nrm, o) < 0.0f) != (dot3(nrm, sub(tr->v0, cam->pos)) < 0.0f)) continue;
+            shz_vec3_t p[3] = { o, add(o, tr->edge1), add(o, tr->edge2) };
+            shz_vec3_t to_cam = sub(l->from, cam->pos);
+            Corner a[CORNERS], b[CORNERS];
+            int out[6] = { 0 };
+            for (int k = 0; k < 3; k++) {
+                Corner c = { dot3(p[k], bu), dot3(p[k], bv), dot3(p[k], l->dir), dot3(add(p[k], to_cam), ahead) };
+                float r = c.z * t;
+                out[0] += c.x > r; out[1] += -c.x > r; out[2] += c.y > r; out[3] += -c.y > r;
+                out[4] += c.z > l->length; out[5] += c.z < POOL_NEAR;
+                a[k] = c;
+            }
+            if (out[0] == 3 || out[1] == 3 || out[2] == 3 || out[3] == 3 || out[4] == 3 || out[5] == 3) continue;
+            int m = 3;
+            m = cut(a, m, b, -1, 0, t, 0, 0);  m = cut(b, m, a, 1, 0, t, 0, 0);
+            m = cut(a, m, b, 0, -1, t, 0, 0);  m = cut(b, m, a, 0, 1, t, 0, 0);
+            m = cut(a, m, b, 0, 0, 0, 1, NEAR_Z * 2.0f * -1.0f);
+            if (m < 3) continue;
+
+            float lo = b[0].z, hi = b[0].z;
+            for (int k = 1; k < m; k++) { if (b[k].z < lo) lo = b[k].z; if (b[k].z > hi) hi = b[k].z; }
+            if (hi > l->length) hi = l->length;
+            for (float z0 = POOL_NEAR; z0 < hi; z0 *= LIGHT_SLICE) {
+                float z1 = z0 * LIGHT_SLICE < l->length ? z0 * LIGHT_SLICE : l->length;
+                if (z1 <= lo) continue;
+                Corner c[CORNERS], s[CORNERS];
+                int k = cut(b, m, c, 0, 0, 1, 0, -z0);
+                k = cut(c, k, s, 0, 0, -1, 0, z1);
+                if (k < 3) continue;
+                if ((left -= k - 2) < 0) return;
+                pvr_vertex_t v[CORNERS];
+                bool seen = true;
+                for (int q = 0; q < k && seen; q++) {
+                    shz_vec3_t w = add(l->from, add(add(scale(bu, s[q].x), scale(bv, s[q].y)), scale(l->dir, s[q].z)));
+                    float at[3];
+                    seen = project(cam, w, at);
+                    if (!seen) break;
+                    float u = 0.5f / (s[q].z * t), fade = 1.0f - s[q].z / l->length;
+                    fade = clampf(fade * 3.0f);         /* full for two thirds of the way */
+                    v[q].x = at[0]; v[q].y = at[1]; v[q].z = at[2] * 1.001f;
+                    v[q].u = 0.5f + s[q].x * u; v[q].v = 0.5f + s[q].y * u;
+                    v[q].argb = 0xFF000000u | (uint32_t)(cr * fade) << 16 | (uint32_t)(cg * fade) << 8 | (uint32_t)(cb * fade);
+                    v[q].oargb = 0;
+                }
+                if (!seen) continue;
+                /* The polygon as a strip: from both ends of its edge inwards */
+                for (int q = 0; q < k; q++) {
+                    int from = q & 1 ? k - 1 - q / 2 : q / 2;
+                    pvr_vertex_t* w = (pvr_vertex_t*)pvr_dr_target(*dr);
+                    *w = v[from];
+                    w->flags = q == k - 1 ? PVR_CMD_VERTEX_EOL : PVR_CMD_VERTEX;
+                    pvr_dr_commit(w);
+                }
+            }
+        }
+    }
+}
+
+void dc_beam_light(shz_vec3_t from, shz_vec3_t dir, float half_angle, float length,
+                   uint32_t rgb, float strength) {
+    if (g_lights.frame != dc_frame_count()) { g_lights.n = 0; g_lights.frame = dc_frame_count(); }
+    if (!g_col || g_lights.n >= BEAMS || strength <= 0.0f) return;
+    if (!g_lights.n) {
+        const DCCamera* cam = dc_get_camera();
+        if (!cam) return;
+        g_lights.cam = *cam;
+        dc_draw_call(PVR_LIST_TR_POLY, lights_draw, NULL);
+    }
+    g_lights.l[g_lights.n++] = (Light){ from, unit(dir), half_angle, length, clampf(strength), rgb };
 }
 
 void dc_beam_dark(float dark, float near) {
