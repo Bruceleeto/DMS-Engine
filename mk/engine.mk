@@ -18,10 +18,25 @@ ENGINE_DIR := $(DMS_ROOT)/build/dms
 ENGINE_ALL := $(patsubst $(DMS_ROOT)/dms/%.c,$(ENGINE_DIR)/%.o,\
               $(filter-out %/font_data.c,$(wildcard $(DMS_ROOT)/dms/*.c)))
 
+# Objects from another compiler, KOS or sh4zam don't link (LTO) or don't match
+# its headers, and make can't tell from the sources. So what built them is kept
+# in a file every Dreamcast object depends on, here and in mk/example.mk: it is
+# rewritten, and they are all built again, when any of that or the flags change.
+ifneq ($(KOS_BASE),)
+TOOLCHAIN_STAMP := $(ENGINE_DIR)/toolchain
+TOOLCHAIN := $(strip $(shell kos-cc -dumpfullversion; stat -Lc '%n %s %Y' $(KOS_CC_BASE)/bin/sh-elf-gcc \
+    $(foreach l,kallisti kosutils sh4zam,$(wildcard $(addsuffix /lib$(l).a,$(KOS_BASE)/lib/dreamcast \
+    $(KOS_BASE)/addons/lib/dreamcast $(KOS_BASE)/sysroot/dreamcast/lib)))) $(KOS_CFLAGS) $(DC_CFLAGS))
+ifneq ($(TOOLCHAIN),$(strip $(if $(wildcard $(TOOLCHAIN_STAMP)),$(file <$(TOOLCHAIN_STAMP)))))
+$(shell mkdir -p $(ENGINE_DIR))
+$(file >$(TOOLCHAIN_STAMP),$(TOOLCHAIN))
+endif
+endif
+
 .PHONY: engine
 engine: $(ENGINE_ALL)
 
-$(ENGINE_DIR)/%.o: $(DMS_ROOT)/dms/%.c
+$(ENGINE_DIR)/%.o: $(DMS_ROOT)/dms/%.c $(TOOLCHAIN_STAMP)
 	@mkdir -p $(@D)
 	$(DC_CC) $(DC_CFLAGS) -c $< -o $@
 

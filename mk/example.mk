@@ -50,7 +50,7 @@ CFLAGS += $(DC_CFLAGS) -I$(CURDIR) $(DEFINES)
 ENGINE_OBJS = $(addprefix $(ENGINE_DIR)/,$(addsuffix .o,$(ENGINE)))
 OBJS        = $(addprefix $(OUT)/dc/,$(SRCS:.c=.o))
 
-$(OUT)/dc/%.o: %.c
+$(OUT)/dc/%.o: %.c $(TOOLCHAIN_STAMP)
 	@mkdir -p $(@D)
 	$(DC_CC) $(CFLAGS) -c $< -o $@
 
