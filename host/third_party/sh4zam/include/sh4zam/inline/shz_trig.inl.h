@@ -196,30 +196,80 @@ SHZ_INLINE float shz_atan2f(float y, float x) SHZ_NOEXCEPT {
     }
 
     r *= shz_invf_fsrra(abs_sum);
-    angle += shz_fmaf(0.1963f, r * r, -0.9817f) * r;
 
-    return shz_copysignf(angle, y);
+    /* atan(r) = r * P(r^2) over [-1, 1]. Every P is the minimax fit under
+       P(1) = pi/4, which keeps the error at zero on the axes (r = +-1). The
+       longer ones are evaluated in pairs so that their terms can overlap. */
+    const float r2 = r * r;
+#if SHZ_ATAN2F_TERMS == 2
+    const float p  = shz_fmaf(r2, -0.182084382f, 0.967482567f);
+#elif SHZ_ATAN2F_TERMS == 5
+    const float r4 = r2 * r2;
+    const float p  = shz_fmaf(r4, shz_fmaf(r4, 0.0202457625f,
+                                           shz_fmaf(r2, -0.0839662105f, 0.179388285f)),
+                              shz_fmaf(r2, -0.330125183f, 0.999855518f));
+#elif SHZ_ATAN2F_TERMS == 6
+    const float r4 = r2 * r2;
+    const float p  = shz_fmaf(r4, shz_fmaf(r4, shz_fmaf(r2, -0.0114275254f, 0.0519234873f),
+                                           shz_fmaf(r2, -0.11578197f, 0.193293691f)),
+                              shz_fmaf(r2, -0.332585186f, 0.999975681f));
+#else
+    const float r4 = r2 * r2;
+    const float p  = shz_fmaf(r4, shz_fmaf(r4, shz_fmaf(r4, 0.00666252105f,
+                                                        shz_fmaf(r2, -0.0331594534f, 0.0791187882f)),
+                                           shz_fmaf(r2, -0.132061511f, 0.198008001f)),
+                              shz_fmaf(r2, -0.333166063f, 0.999995887f));
+#endif
+
+    return shz_copysignf(shz_fmaf(-r, p, angle), y);
+}
+
+/* acos(t) = sqrt(1 - t) * Q(t) over [0, 1]: Q is smooth there, since the
+   square root carries the infinite slope at 1. Q is a quartic, the minimax
+   fit under Q(0) = pi/2, which keeps the error at zero at t = 0. Returns
+   (1 - t) * Q(t), to be multiplied by the reciprocal square root of (1 - t). */
+SHZ_FORCE_INLINE float shz_acosf_unit_poly(float t, float one_minus_t) SHZ_NOEXCEPT {
+    const float t2   = t * t;
+    const float low  = shz_fmaf(t, -0.214366547f, SHZ_F_PI_2);
+    const float high = shz_fmaf(t2, 0.0100441489f, shz_fmaf(t, -0.0382241586f, 0.0860212715f));
+
+    return one_minus_t * shz_fmaf(t2, high, low);
 }
 
 SHZ_FORCE_INLINE float shz_asinf(float x) SHZ_NOEXCEPT {
 #ifdef SHZ_GNUC
     if(__builtin_constant_p(x))
-        return __builtin_asinf(x);
+        return (x >= 1.0f)? SHZ_F_PI_2 : (x <= -1.0f)? -SHZ_F_PI_2 : __builtin_asinf(x);
 #endif
+    const float t           = shz_fabsf(x);
+    const float one_minus_t = 1.0f - t;
 
-#if SHZ_BACKEND == SHZ_SH4
-    return shz_asinf_sh4(x);
-#else
-    return shz_asinf_sw(x);
-#endif
+    // asin(t) = pi/2 - acos(t); fabsf() keeps a last-bit excess near t = 0 from flipping the sign.
+    float r = shz_fabsf(shz_fmaf(-shz_inv_sqrtf_fsrra(one_minus_t),
+                                 shz_acosf_unit_poly(t, one_minus_t), SHZ_F_PI_2));
+
+    // Also discards the reciprocal root of a non-positive value.
+    if(SHZ_UNLIKELY(t >= 1.0f))
+        r = SHZ_F_PI_2;
+
+    return (x < 0.0f)? -r : r;
 }
 
 SHZ_INLINE float shz_acosf(float x) SHZ_NOEXCEPT {
 #ifdef SHZ_GNUC
     if(__builtin_constant_p(x))
-        return __builtin_acosf(x);
+        return __builtin_acosf(shz_clampf(x, -1.0f, 1.0f));
 #endif
-    return SHZ_F_PI_2 - shz_asinf(x);
+    const float t           = shz_fabsf(x);
+    const float one_minus_t = 1.0f - t;
+
+    float r = shz_inv_sqrtf_fsrra(one_minus_t) * shz_acosf_unit_poly(t, one_minus_t);
+
+    // Also discards the reciprocal root of a non-positive value.
+    if(SHZ_UNLIKELY(t >= 1.0f))
+        r = 0.0f;
+
+    return (x < 0.0f)? SHZ_F_PI - r : r;
 }
 
 SHZ_INLINE float shz_asecf(float x) SHZ_NOEXCEPT {
@@ -251,7 +301,9 @@ SHZ_FORCE_INLINE float shz_sinhf(float x) SHZ_NOEXCEPT {
     if(__builtin_constant_p(x))
         return __builtin_sinhf(x);
 #endif
-    return (shz_expf(x) - shz_expf(-x)) * 0.5f;
+    const float e = shz_expf(shz_fabsf(x));
+
+    return shz_copysignf((e - shz_invf_fsrra(e)) * 0.5f, x);
 }
 
 SHZ_FORCE_INLINE float shz_coshf(float x) SHZ_NOEXCEPT {
@@ -259,7 +311,9 @@ SHZ_FORCE_INLINE float shz_coshf(float x) SHZ_NOEXCEPT {
     if(__builtin_constant_p(x))
         return __builtin_coshf(x);
 #endif
-    return (shz_expf(x) + shz_expf(-x)) * 0.5f;
+    const float e = shz_expf(shz_fabsf(x));
+
+    return (e + shz_invf_fsrra(e)) * 0.5f;
 }
 
 SHZ_FORCE_INLINE float shz_tanhf(float x) SHZ_NOEXCEPT {
@@ -267,9 +321,9 @@ SHZ_FORCE_INLINE float shz_tanhf(float x) SHZ_NOEXCEPT {
     if(__builtin_constant_p(x))
         return __builtin_tanhf(x);
 #endif
-    float ex = shz_expf(x);     // e^x
-    float enx = shz_expf(-x);   // e^-x
-    return shz_divf_fsrra(ex - enx, ex + enx);
+    const float e2 = shz_expf(2.0f * shz_fminf(shz_fabsf(x), 9.0f));
+
+    return shz_copysignf(shz_divf_fsrra(e2 - 1.0f, e2 + 1.0f), x);
 }
 
 SHZ_FORCE_INLINE float shz_cschf(float x) SHZ_NOEXCEPT {
@@ -277,7 +331,9 @@ SHZ_FORCE_INLINE float shz_cschf(float x) SHZ_NOEXCEPT {
     if(__builtin_constant_p(x))
         return 1.0f / __builtin_sinhf(x);
 #endif
-    return shz_divf(2.0f, shz_expf(x) - shz_expf(-x));
+    const float e = shz_expf(shz_fabsf(x));
+
+    return shz_copysignf(shz_divf_fsrra(2.0f, e - shz_invf_fsrra(e)), x);
 }
 
 SHZ_FORCE_INLINE float shz_sechf(float x) SHZ_NOEXCEPT {
@@ -285,7 +341,9 @@ SHZ_FORCE_INLINE float shz_sechf(float x) SHZ_NOEXCEPT {
     if(__builtin_constant_p(x))
         return 1.0f / __builtin_coshf(x);
 #endif
-    return shz_divf_fsrra(2.0f, shz_expf(x) + shz_expf(-x));
+    const float e = shz_expf(shz_fabsf(x));
+
+    return shz_divf_fsrra(2.0f, e + shz_invf_fsrra(e));
 }
 
 SHZ_FORCE_INLINE float shz_cothf(float x) SHZ_NOEXCEPT {
@@ -293,13 +351,9 @@ SHZ_FORCE_INLINE float shz_cothf(float x) SHZ_NOEXCEPT {
     if(__builtin_constant_p(x))
         return 1.0f / __builtin_tanhf(x);
 #endif
-    float ex = shz_expf(x);
-    float e_neg_x = shz_expf(-x);
+    const float e2 = shz_expf(2.0f * shz_fminf(shz_fabsf(x), 9.0f));
 
-    float sinh_val = ex - e_neg_x;
-    float cosh_val = ex + e_neg_x;
-
-    return shz_divf(cosh_val, sinh_val);
+    return shz_copysignf(shz_divf_fsrra(e2 + 1.0f, e2 - 1.0f), x);
 }
 
 SHZ_FORCE_INLINE float shz_asinhf(float x) SHZ_NOEXCEPT {
@@ -349,6 +403,68 @@ SHZ_FORCE_INLINE float shz_acothf(float x) SHZ_NOEXCEPT {
         return __builtin_atanhf(1.0f / x);
 #endif
     return 0.5f * shz_logf(shz_divf(x + 1.0f, x - 1.0f));
+}
+
+SHZ_FORCE_INLINE float shz_lgammaf(float x) SHZ_NOEXCEPT {
+#ifdef SHZ_GNUC
+    if(__builtin_constant_p(x))
+        return __builtin_lgammaf(x);
+#endif
+    float neg_offset = 0.0f;
+    bool is_neg = (x < 0.0f);
+
+    if(is_neg) {
+        const float LN_PI = 1.14472989f;
+
+        float sin_val = shz_fabsf(shz_sinf(SHZ_F_PI * x));
+        /* Do we even need to protect against this degenerate case?
+        if (sin_val == 0.0f) {
+            return INFINITY;
+        }
+        */
+        neg_offset = LN_PI - shz_logf(sin_val);
+        x = 1.0f - x; // x is now guaranteed > 1.0f
+    }
+
+    // Argument shift (runs at most 5 times if x was reflected, 6 times if x >= 0)
+    float prod = 1.0f;
+    while(x < 6.0f) {
+        prod *= x;
+        x += 1.0f;
+    }
+
+    // Stirling's Approximation
+    const float HALF_LN_2PI = 0.91893853f;
+    const float c1 =  1.0f / 12.0f;
+    const float c2 = -1.0f / 360.0f;
+    const float c3 =  1.0f / 1260.0f;
+
+    float inv_x  = shz_invf_fsrra(x);
+    float inv_x2 = inv_x * inv_x;
+    float inv_x3 = inv_x * inv_x2;
+    float series = shz_fmaf(inv_x3, shz_fmaf(inv_x2, c3, c2), c1*inv_x);
+
+    float pos_res = shz_fmaf(x - 0.5f, shz_logf(x), HALF_LN_2PI - x + series - shz_logf(prod));
+
+    // Return either pos_res or (neg_offset - pos_res) without recursion
+    return is_neg ? (neg_offset - pos_res) : pos_res;
+}
+
+SHZ_FORCE_INLINE float shz_tgammaf(float x) SHZ_NOEXCEPT {
+#ifdef SHZ_GNUC
+    if(__builtin_constant_p(x))
+        return __builtin_tgammaf(x);
+#endif
+    // For positive x, Gamma(x) is always positive
+    if(x >= 0.0f) {
+        return shz_expf(shz_lgammaf(x));
+    }
+
+    // For negative x, sign alternates on every integer interval:
+    // (-1, 0) -> negative, (-2, -1) -> positive, (-3, -2) -> negative, etc.
+    int n = (int)shz_floorf(x);
+    float sign = (n & 0x1) ? -1.0f : 1.0f;
+    return sign * shz_expf(shz_lgammaf(x));
 }
 
  //! \endcond

@@ -23,30 +23,6 @@ SHZ_INLINE float shz_vec3_triple_sw(shz_vec3_t a, shz_vec3_t b, shz_vec3_t c) SH
            a.z * (b.x * c.y - b.y * c.x);
 }
 
-SHZ_FORCE_INLINE shz_vec3_t shz_vec3_barycenter_sw(shz_vec3_t p,
-                                                   shz_vec3_t a,
-                                                   shz_vec3_t b,
-                                                   shz_vec3_t c) SHZ_NOEXCEPT {
-    shz_vec3_t r;
-    
-    shz_vec3_t v0 = shz_vec3_sub(b, a);
-    shz_vec3_t v1 = shz_vec3_sub(c, a);
-    shz_vec3_t v2 = shz_vec3_sub(p, a);
-
-    float d00 = shz_vec3_magnitude_sqr(v0);
-    float d01 = shz_vec3_dot(v0, v1);
-    float d11 = shz_vec3_magnitude_sqr(v1);
-    float d20 = shz_vec3_dot(v2, v0);
-    float d21 = shz_vec3_dot(v2, v1);
-    float denom = d00 * d11 - d01 * d01;
-
-    r.y = (d11 * d20 - d01 * d21) / denom;
-    r.z = (d00 * d21 - d01 * d20) / denom;
-    r.x = 1.0f - (r.z + r.y);
-
-    return r;
-}
-
 SHZ_FORCE_INLINE shz_vec3_t shz_vec3_cubic_hermite_sw(shz_vec3_t vec1, shz_vec3_t tangent1, shz_vec3_t vec2, shz_vec3_t tangent2, float t) SHZ_NOEXCEPT {
     float t2 = t * t;
     float t3 = t2 * t;
@@ -104,6 +80,14 @@ SHZ_FORCE_INLINE shz_vec3_t shz_vec4_dot3_sw(shz_vec4_t l, shz_vec4_t r1, shz_ve
                                    shz_vec4_dot(l, r2),
                                    shz_vec4_dot(l, r3));
     return res;
+}
+
+SHZ_FORCE_INLINE shz_vec3_t shz_vec3_rotate_dir_sw(shz_vec3_t vec, shz_sincos_t sc, shz_vec3_t axis) SHZ_NOEXCEPT {
+    const float        kdv = (axis.x * vec.x + axis.y * vec.y + axis.z * vec.z) * (1.0f - sc.cos);
+
+    return shz_vec3_init(vec.x * sc.cos + (axis.y * vec.z - axis.z * vec.y) * sc.sin + axis.x * kdv,
+                         vec.y * sc.cos + (axis.z * vec.x - axis.x * vec.z) * sc.sin + axis.y * kdv,
+                         vec.z * sc.cos + (axis.x * vec.y - axis.y * vec.x) * sc.sin + axis.z * kdv);
 }
 
 //! \endcond

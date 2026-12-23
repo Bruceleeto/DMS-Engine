@@ -26,7 +26,6 @@
 
 #include "shz_vector.h"
 #include "shz_quat.h"
-#include "shz_xmtrx.h"
 
 /*! \defgroup matrix Matrices
     \brief    In-Memory Matrix Manipulation
@@ -60,6 +59,14 @@
 
 SHZ_DECLS_BEGIN
 
+/*! \cond Forward Declarations */
+SHZ_DECLARE_STRUCT_ALIGNED(shz_mat2x2, shz_mat2x2_t, 8);
+SHZ_DECLARE_STRUCT_ALIGNED(shz_mat4x4, shz_mat4x4_t, 8);
+SHZ_DECLARE_STRUCT        (shz_mat3x3, shz_mat3x3_t);
+SHZ_DECLARE_STRUCT        (shz_mat4x3, shz_mat4x3_t);
+SHZ_DECLARE_STRUCT        (shz_mat3x4, shz_mat3x4_t);
+/*! \endcond */
+
 /*! Structure representing a 4x4 column-major matrix.
 
     \warning
@@ -87,28 +94,16 @@ typedef shz_mat4x4_t shz_mat4x4;
    @{
 */
 
-/*! Initializes the given matrix to the 4x4 identity matrix.
-
-    \warning This routine clobbers XMTRX.
-*/
+/*! Initializes the given matrix to the 4x4 identity matrix. */
 SHZ_INLINE void shz_mat4x4_init_identity(shz_mat4x4_t* mat) SHZ_NOEXCEPT;
 
-/*! Initializes the given matrix with all 0s for its element values.
-
-    \warning This routine clobbers XMTRX.
-*/
+/*! Initializes the given matrix with all 0s for its element values. */
 SHZ_INLINE void shz_mat4x4_init_zero(shz_mat4x4_t* mat) SHZ_NOEXCEPT;
 
-/*! Initializes the given matrix with all 1s for its element values.
-
-    \warning This routine clobbers XMTRX.
-*/
+/*! Initializes the given matrix with all 1s for its element values. */
 SHZ_INLINE void shz_mat4x4_init_one(shz_mat4x4_t* mat) SHZ_NOEXCEPT;
 
-/*! Initializes the given matrix with all elements assigned to the given value.
-
-    \warning This routine clobbers XMTRX.
-*/
+/*! Initializes the given matrix with all elements assigned to the given value. */
 SHZ_INLINE void shz_mat4x4_init_fill(shz_mat4x4_t* mat, float value) SHZ_NOEXCEPT;
 
 /*! Initializes the given matrix to a 3D translation matrix with the given coordinates.
@@ -117,10 +112,7 @@ SHZ_INLINE void shz_mat4x4_init_fill(shz_mat4x4_t* mat, float value) SHZ_NOEXCEP
 */
 SHZ_INLINE void shz_mat4x4_init_translation(shz_mat4x4_t* mat, float x, float y, float z) SHZ_NOEXCEPT;
 
-/*! Initializes the given matrix to a 3D scaling matrix with the given dimensions.
-
-    \warning This routine clobbers XMTRX.
-*/
+/*! Initializes the given matrix to a 3D scaling matrix with the given dimensions. */
 SHZ_INLINE void shz_mat4x4_init_scale(shz_mat4x4_t* mat, float x, float y, float z) SHZ_NOEXCEPT;
 
 /*! Initializes the given matrix to a 3D rotation matrix by \p xAngle radians over the X-axis.
@@ -165,6 +157,139 @@ SHZ_INLINE void shz_mat4x4_init_rotation_zxy(shz_mat4x4_t* mat, float zAngle, fl
 */
 SHZ_INLINE void shz_mat4x4_init_rotation_yxz(shz_mat4x4_t* mat, float yAngle, float xAngle, float zAngle) SHZ_NOEXCEPT;
 
+/*! Initializes the given matrix to a 3D rotation matrix from the intrinsic rotation created by the given Tait-Bryan Y-Z-X angles.
+
+    \warning This routine clobbers XMTRX.
+*/
+SHZ_INLINE void shz_mat4x4_init_rotation_yzx(shz_mat4x4_t* mat, float yAngle, float zAngle, float xAngle) SHZ_NOEXCEPT;
+
+/*! Equivalent to shz_mat4x4_init_rotation_x(), with a 16-bit binary angle (65536 per turn, the FSCA unit).
+
+    \warning This routine clobbers XMTRX.
+
+    \sa shz_mat4x4_init_rotation_x(), shz_xmtrx_init_rotation_x_u16()
+*/
+SHZ_INLINE void shz_mat4x4_init_rotation_x_u16(shz_mat4x4_t* mat, uint16_t xAngle) SHZ_NOEXCEPT;
+
+/*! Equivalent to shz_mat4x4_init_rotation_y(), with a 16-bit binary angle.
+
+    \warning This routine clobbers XMTRX.
+*/
+SHZ_INLINE void shz_mat4x4_init_rotation_y_u16(shz_mat4x4_t* mat, uint16_t yAngle) SHZ_NOEXCEPT;
+
+/*! Equivalent to shz_mat4x4_init_rotation_z(), with a 16-bit binary angle.
+
+    \warning This routine clobbers XMTRX.
+*/
+SHZ_INLINE void shz_mat4x4_init_rotation_z_u16(shz_mat4x4_t* mat, uint16_t zAngle) SHZ_NOEXCEPT;
+
+/*! Initializes the given matrix to the rotation about the X axis that turns local +Z toward the unit direction (0, \p y, \p z).
+
+    \warning (\p y, \p z) must be unit length.
+
+    \param  mat     The matrix to initialize.
+    \param  y       Y component of the unit direction.
+    \param  z       Z component of the unit direction.
+
+    \sa shz_xmtrx_init_rotation_x_yz(), shz_mat4x4_rotate_x_yz()
+*/
+SHZ_INLINE void shz_mat4x4_init_rotation_x_yz(shz_mat4x4_t* mat, float y, float z) SHZ_NOEXCEPT;
+
+/*! Initializes the given matrix to the rotation about the Y axis that turns local +Z toward the unit direction (\p x, 0, \p z).
+
+    \warning (\p x, \p z) must be unit length.
+
+    \param  mat     The matrix to initialize.
+    \param  x       X component of the unit direction.
+    \param  z       Z component of the unit direction.
+
+    \sa shz_xmtrx_init_rotation_y_xz(), shz_mat4x4_rotate_y_xz()
+*/
+SHZ_INLINE void shz_mat4x4_init_rotation_y_xz(shz_mat4x4_t* mat, float x, float z) SHZ_NOEXCEPT;
+
+/*! Initializes the given matrix to the rotation about the Z axis that turns local +X toward the unit direction (\p x, \p y, 0).
+
+    \warning (\p x, \p y) must be unit length.
+
+    \param  mat     The matrix to initialize.
+    \param  x       X component of the unit direction.
+    \param  y       Y component of the unit direction.
+
+    \sa shz_xmtrx_init_rotation_z_xy(), shz_mat4x4_rotate_z_xy()
+*/
+SHZ_INLINE void shz_mat4x4_init_rotation_z_xy(shz_mat4x4_t* mat, float x, float y) SHZ_NOEXCEPT;
+
+/*! Initializes the given matrix to the rotation about the X axis that turns local +Z toward \p eye, as seen from \p pos.
+
+    \note If \p eye lies on the X axis through \p pos, the facing direction is undefined and
+          no rotation is applied, leaving local +Z unrotated.
+
+    \param  mat     The matrix to initialize.
+    \param  pos     Position of the billboarded object, used only to compute the direction to \p eye.
+    \param  eye     Position to face, such as the camera eye, in the same space as \p pos.
+
+    \sa shz_xmtrx_init_billboard_x(), shz_mat4x4_billboard_x()
+*/
+SHZ_INLINE void shz_mat4x4_init_billboard_x(shz_mat4x4_t* mat, shz_vec3_t pos, shz_vec3_t eye) SHZ_NOEXCEPT;
+
+/*! Initializes the given matrix to the rotation about the Y axis that turns local +Z toward \p eye, as seen from \p pos.
+
+    \note If \p eye lies on the Y axis through \p pos, the facing direction is undefined and
+          no rotation is applied, leaving local +Z unrotated.
+
+    \param  mat     The matrix to initialize.
+    \param  pos     Position of the billboarded object, used only to compute the direction to \p eye.
+    \param  eye     Position to face, such as the camera eye, in the same space as \p pos.
+
+    \sa shz_xmtrx_init_billboard_y(), shz_mat4x4_billboard_y()
+*/
+SHZ_INLINE void shz_mat4x4_init_billboard_y(shz_mat4x4_t* mat, shz_vec3_t pos, shz_vec3_t eye) SHZ_NOEXCEPT;
+
+/*! Initializes the given matrix to the rotation about the Z axis that turns local +X toward \p eye, as seen from \p pos.
+
+    \note If \p eye lies on the Z axis through \p pos, the facing direction is undefined and
+          no rotation is applied, leaving local +X unrotated.
+
+    \param  mat     The matrix to initialize.
+    \param  pos     Position of the billboarded object, used only to compute the direction to \p eye.
+    \param  eye     Position to face, such as the camera eye, in the same space as \p pos.
+
+    \sa shz_xmtrx_init_billboard_z(), shz_mat4x4_billboard_z()
+*/
+SHZ_INLINE void shz_mat4x4_init_billboard_z(shz_mat4x4_t* mat, shz_vec3_t pos, shz_vec3_t eye) SHZ_NOEXCEPT;
+
+/*! Equivalent to shz_mat4x4_init_rotation_xyz(), with 16-bit binary angles.
+
+    \warning This routine clobbers XMTRX.
+
+    \sa shz_mat4x4_init_rotation_xyz(), shz_xmtrx_init_rotation_xyz_u16()
+*/
+SHZ_INLINE void shz_mat4x4_init_rotation_xyz_u16(shz_mat4x4_t* mat, uint16_t xAngle, uint16_t yAngle, uint16_t zAngle) SHZ_NOEXCEPT;
+
+/*! Equivalent to shz_mat4x4_init_rotation_zyx(), with 16-bit binary angles.
+
+    \warning This routine clobbers XMTRX.
+*/
+SHZ_INLINE void shz_mat4x4_init_rotation_zyx_u16(shz_mat4x4_t* mat, uint16_t zAngle, uint16_t yAngle, uint16_t xAngle) SHZ_NOEXCEPT;
+
+/*! Equivalent to shz_mat4x4_init_rotation_zxy(), with 16-bit binary angles.
+
+    \warning This routine clobbers XMTRX.
+*/
+SHZ_INLINE void shz_mat4x4_init_rotation_zxy_u16(shz_mat4x4_t* mat, uint16_t zAngle, uint16_t xAngle, uint16_t yAngle) SHZ_NOEXCEPT;
+
+/*! Equivalent to shz_mat4x4_init_rotation_yxz(), with 16-bit binary angles.
+
+    \warning This routine clobbers XMTRX.
+*/
+SHZ_INLINE void shz_mat4x4_init_rotation_yxz_u16(shz_mat4x4_t* mat, uint16_t yAngle, uint16_t xAngle, uint16_t zAngle) SHZ_NOEXCEPT;
+
+/*! Equivalent to shz_mat4x4_init_rotation_yzx(), with 16-bit binary angles.
+
+    \warning This routine clobbers XMTRX.
+*/
+SHZ_INLINE void shz_mat4x4_init_rotation_yzx_u16(shz_mat4x4_t* mat, uint16_t yAngle, uint16_t zAngle, uint16_t xAngle) SHZ_NOEXCEPT;
+
 /*! Initializes the given 4x4 matrix to a 3D rotation matrix of \p angle radians about the vector with the given components.
 
     \note This routine works similarly to glRotatef() applied to an identitiy matrix. The given
@@ -193,10 +318,7 @@ SHZ_INLINE void shz_mat4x4_init_rotation_dir(shz_mat4x4_t* mat, float angle, flo
 */
 SHZ_INLINE void shz_mat4x4_init_rotation_quat(shz_mat4x4_t* m, shz_quat_t q) SHZ_NOEXCEPT;
 
-/*! Initializes the given matrix to a diagonal matrix with the given 4 values.
-
-    \warning This routine clobbers XMTRX.
-*/
+/*! Initializes the given matrix to a diagonal matrix with the given 4 values. */
 SHZ_INLINE void shz_mat4x4_init_diagonal(shz_mat4x4_t* mat, float x, float y, float z, float w) SHZ_NOEXCEPT;
 
 /*! Initializes the given matrix to an upper triangular matrix whose nonzero entries have the given value.
@@ -283,9 +405,9 @@ SHZ_INLINE void shz_mat4x4_init_perspective(shz_mat4x4_t* mat, float fov, float 
     \warning This routine clobbers XMTRX.
 */
 SHZ_INLINE void shz_mat4x4_decompose(const shz_mat4x4_t* mat,
-                                     shz_vec3_t* translation,
-                                     shz_quat_t* rotation,
-                                     shz_vec3_t* scale) SHZ_NOEXCEPT;
+                                           shz_vec3_t*   translation,
+                                           shz_quat_t*   rotation,
+                                           shz_vec3_t*   scale) SHZ_NOEXCEPT;
 
 //! @}
 
@@ -310,6 +432,97 @@ SHZ_INLINE shz_vec3_t shz_mat4x4_get_translation(const shz_mat4x4_t* mat) SHZ_NO
 */
 SHZ_INLINE shz_vec3_t shz_mat4x4_get_scale(const shz_mat4x4_t* mat) SHZ_NOEXCEPT;
 
+/*! Extracts the angle-axis rotational component from the given 4x4 matrix.
+
+    \param  mat         Source 4x4 matrix.
+    \param  radians     Pointer for returning the angle in radians.
+    \param  axis        Pointer for returning the 3D axis of rotation.
+*/
+SHZ_INLINE void shz_mat4x4_get_rotation(const shz_mat4x4_t* mat, float* radians, shz_vec3_t* axis) SHZ_NOEXCEPT;
+
+/*! Extracts the rotational component of the given 4x4 matrix as a quaternion.
+
+    \warning The upper 3x3 must be a pure rotation, without scaling, shearing, or reflection.
+
+    \sa shz_xmtrx_get_rotation_quat(), shz_mat4x4_init_rotation_quat()
+*/
+SHZ_INLINE shz_quat_t shz_mat4x4_get_rotation_quat(const shz_mat4x4_t* mat) SHZ_NOEXCEPT;
+
+/*! Extracts the Tait-Bryan X-Y-Z angles, in radians, from the rotation in the given 4x4 matrix.
+
+    This is the inverse of shz_mat4x4_init_rotation_xyz(): each component of the returned vector holds the angle about that axis,
+    so passing them back as `shz_mat4x4_init_rotation_xyz(mat, angles.x, angles.y, angles.z)` reproduces the rotation.
+
+    The Y angle is returned within [-pi/2, pi/2], and the other two within [-pi, pi].
+    At gimbal lock, where the Y angle is +/-pi/2, the Z angle is returned as 0
+    and the full remaining rotation is assigned to the other axis.
+
+    \warning The upper 3x3 must be a pure rotation, without scaling, shearing, or reflection.
+
+    \sa shz_mat4x4_init_rotation_xyz(), shz_quat_to_angles_xyz(), shz_xmtrx_get_rotation_xyz()
+*/
+SHZ_INLINE shz_vec3_t shz_mat4x4_get_rotation_xyz(const shz_mat4x4_t* mat) SHZ_NOEXCEPT;
+
+/*! Extracts the Tait-Bryan Z-Y-X angles, in radians, from the rotation in the given 4x4 matrix.
+
+    This is the inverse of shz_mat4x4_init_rotation_zyx(): each component of the returned vector holds the angle about that axis,
+    so passing them back as `shz_mat4x4_init_rotation_zyx(mat, angles.z, angles.y, angles.x)` reproduces the rotation.
+
+    The Y angle is returned within [-pi/2, pi/2], and the other two within [-pi, pi].
+    At gimbal lock, where the Y angle is +/-pi/2, the X angle is returned as 0
+    and the full remaining rotation is assigned to the other axis.
+
+    \warning The upper 3x3 must be a pure rotation, without scaling, shearing, or reflection.
+
+    \sa shz_mat4x4_init_rotation_zyx(), shz_quat_to_angles_zyx(), shz_xmtrx_get_rotation_zyx()
+*/
+SHZ_INLINE shz_vec3_t shz_mat4x4_get_rotation_zyx(const shz_mat4x4_t* mat) SHZ_NOEXCEPT;
+
+/*! Extracts the Tait-Bryan Z-X-Y angles, in radians, from the rotation in the given 4x4 matrix.
+
+    This is the inverse of shz_mat4x4_init_rotation_zxy(): each component of the returned vector holds the angle about that axis,
+    so passing them back as `shz_mat4x4_init_rotation_zxy(mat, angles.z, angles.x, angles.y)` reproduces the rotation.
+
+    The X angle is returned within [-pi/2, pi/2], and the other two within [-pi, pi].
+    At gimbal lock, where the X angle is +/-pi/2, the Y angle is returned as 0
+    and the full remaining rotation is assigned to the other axis.
+
+    \warning The upper 3x3 must be a pure rotation, without scaling, shearing, or reflection.
+
+    \sa shz_mat4x4_init_rotation_zxy(), shz_quat_to_angles_zxy(), shz_xmtrx_get_rotation_zxy()
+*/
+SHZ_INLINE shz_vec3_t shz_mat4x4_get_rotation_zxy(const shz_mat4x4_t* mat) SHZ_NOEXCEPT;
+
+/*! Extracts the Tait-Bryan Y-X-Z angles, in radians, from the rotation in the given 4x4 matrix.
+
+    This is the inverse of shz_mat4x4_init_rotation_yxz(): each component of the returned vector holds the angle about that axis,
+    so passing them back as `shz_mat4x4_init_rotation_yxz(mat, angles.y, angles.x, angles.z)` reproduces the rotation.
+
+    The X angle is returned within [-pi/2, pi/2], and the other two within [-pi, pi].
+    At gimbal lock, where the X angle is +/-pi/2, the Z angle is returned as 0
+    and the full remaining rotation is assigned to the other axis.
+
+    \warning The upper 3x3 must be a pure rotation, without scaling, shearing, or reflection.
+
+    \sa shz_mat4x4_init_rotation_yxz(), shz_quat_to_angles_yxz(), shz_xmtrx_get_rotation_yxz()
+*/
+SHZ_INLINE shz_vec3_t shz_mat4x4_get_rotation_yxz(const shz_mat4x4_t* mat) SHZ_NOEXCEPT;
+
+/*! Extracts the Tait-Bryan Y-Z-X angles, in radians, from the rotation in the given 4x4 matrix.
+
+    This is the inverse of shz_mat4x4_init_rotation_yzx(): each component of the returned vector holds the angle about that axis,
+    so passing them back as `shz_mat4x4_init_rotation_yzx(mat, angles.y, angles.z, angles.x)` reproduces the rotation.
+
+    The Z angle is returned within [-pi/2, pi/2], and the other two within [-pi, pi].
+    At gimbal lock, where the Z angle is +/-pi/2, the X angle is returned as 0
+    and the full remaining rotation is assigned to the other axis.
+
+    \warning The upper 3x3 must be a pure rotation, without scaling, shearing, or reflection.
+
+    \sa shz_mat4x4_init_rotation_yzx(), shz_quat_to_angles_yzx(), shz_xmtrx_get_rotation_yzx()
+*/
+SHZ_INLINE shz_vec3_t shz_mat4x4_get_rotation_yzx(const shz_mat4x4_t* mat) SHZ_NOEXCEPT;
+
 //! Returns the determinant of the given 4x4 matrix.
 SHZ_INLINE float shz_mat4x4_determinant(const shz_mat4x4_t* mat) SHZ_NOEXCEPT;
 
@@ -321,15 +534,15 @@ SHZ_INLINE void shz_mat4x4_3x3(const shz_mat4x4_t* mat4, shz_mat3x3_t* mat3) SHZ
 
 /*! Extracts the top-left 3x3 of the given 4x4 matrix and computes its adjugate.
 
-    \sa shz_mat3x3_adjugate(), shz_mat4x4_3x3_inverse()
+    \sa shz_mat3x3_adjugate(), shz_mat4x4_inverse_3x3()
 */
-SHZ_INLINE void shz_mat4x4_3x3_adjugate(const shz_mat4x4_t* mat4, shz_mat3x3_t* adjmat3) SHZ_NOEXCEPT;
+SHZ_INLINE void shz_mat4x4_adjugate_3x3(const shz_mat4x4_t* mat4, shz_mat3x3_t* adjmat3) SHZ_NOEXCEPT;
 
 //! Extracts and inverts the top-level 3x3 (which may be scaled) of the given 4x4 matrix.
-SHZ_INLINE void shz_mat4x4_3x3_inverse(const shz_mat4x4_t* mat4, shz_mat3x3_t* invmat3) SHZ_NOEXCEPT;
+SHZ_INLINE void shz_mat4x4_inverse_3x3(const shz_mat4x4_t* mat4, shz_mat3x3_t* invmat3) SHZ_NOEXCEPT;
 
 //! Returns the determinant of the given 4x4 matrix's internal top-level 3x3 matrix.
-SHZ_INLINE float shz_mat4x4_3x3_determinant(const shz_mat4x4_t* mat) SHZ_NOEXCEPT;
+SHZ_INLINE float shz_mat4x4_determinant_3x3(const shz_mat4x4_t* mat) SHZ_NOEXCEPT;
 
 //! @}
 
@@ -399,11 +612,8 @@ SHZ_INLINE void shz_mat4x4_apply_transpose_unaligned(shz_mat4x4_t* dst, const fl
 */
 SHZ_INLINE void shz_mat4x4_add_translation(shz_mat4x4_t* mat, float x, float y, float z) SHZ_NOEXCEPT;
 
-/*! Multiplies and accumulates the scale-related elements of the given matrix by the given 3D components.
-
-    \warning This routine clobbers XMTRX.
-*/
-SHZ_INLINE void shz_mat4x4_3x3_scale(shz_mat4x4_t* mat, float x, float y, float z) SHZ_NOEXCEPT;
+//! Multiplies and accumulates the scale-related elements of the given matrix by the given 3D components.
+SHZ_INLINE void shz_mat4x4_scale_3x3(shz_mat4x4_t* mat, float x, float y, float z) SHZ_NOEXCEPT;
 
 /*! Multiplies and accumulates the given matrix with a rotation matrix whose orientation is given by a quaternion.
 
@@ -481,14 +691,12 @@ SHZ_INLINE void shz_mat4x4_apply_self(shz_mat4x4_t* mat) SHZ_NOEXCEPT;
 /*! Multiplies and accumulates \p mat by a 3D translation matrix with the given components.
 
     \note glTranslatef() equivalent.
-    \warning This routine clobbers XMTRX.
 */
 SHZ_INLINE void shz_mat4x4_translate(shz_mat4x4_t* mat, float x, float y, float z) SHZ_NOEXCEPT;
 
 /*! Multiplies and accumulates \p mat by a 3D scaling matrix with the given components.
 
     \note glScalef() equivalent.
-    \warning This routine clobbers XMTRX.
 */
 SHZ_INLINE void shz_mat4x4_scale(shz_mat4x4_t* mat, float x, float y, float z) SHZ_NOEXCEPT;
 
@@ -534,6 +742,145 @@ SHZ_INLINE void shz_mat4x4_rotate_zxy(shz_mat4x4_t* mat, float zRadians, float x
 */
 SHZ_INLINE void shz_mat4x4_rotate_yxz(shz_mat4x4_t* mat, float yRadians, float xRadians, float zRadians) SHZ_NOEXCEPT;
 
+/*! Multiplies and accumulates \p mat by 3D rotation matrices about the Y then Z then X axes.
+
+    \warning This routine clobbers XMTRX.
+*/
+SHZ_INLINE void shz_mat4x4_rotate_yzx(shz_mat4x4_t* mat, float yRadians, float zRadians, float xRadians) SHZ_NOEXCEPT;
+
+/*! Equivalent to shz_mat4x4_rotate_x(), with a 16-bit binary angle (65536 per turn, the FSCA unit).
+
+    \warning This routine clobbers XMTRX.
+
+    \sa shz_mat4x4_rotate_x(), shz_xmtrx_rotate_x_u16()
+*/
+SHZ_INLINE void shz_mat4x4_rotate_x_u16(shz_mat4x4_t* mat, uint16_t radians16) SHZ_NOEXCEPT;
+
+/*! Equivalent to shz_mat4x4_rotate_y(), with a 16-bit binary angle.
+
+    \warning This routine clobbers XMTRX.
+*/
+SHZ_INLINE void shz_mat4x4_rotate_y_u16(shz_mat4x4_t* mat, uint16_t radians16) SHZ_NOEXCEPT;
+
+/*! Equivalent to shz_mat4x4_rotate_z(), with a 16-bit binary angle.
+
+    \warning This routine clobbers XMTRX.
+*/
+SHZ_INLINE void shz_mat4x4_rotate_z_u16(shz_mat4x4_t* mat, uint16_t radians16) SHZ_NOEXCEPT;
+
+/*! Multiplies and accumulates \p mat by the rotation about the X axis that turns local +Z toward the unit direction (0, \p y, \p z).
+
+    \warning (\p y, \p z) must be unit length.
+    \warning This routine clobbers XMTRX.
+
+    \param  mat     The matrix to accumulate into.
+    \param  y       Y component of the unit direction.
+    \param  z       Z component of the unit direction.
+
+    \sa shz_xmtrx_rotate_x_yz(), shz_mat4x4_init_rotation_x_yz()
+*/
+SHZ_INLINE void shz_mat4x4_rotate_x_yz(shz_mat4x4_t* mat, float y, float z) SHZ_NOEXCEPT;
+
+/*! Multiplies and accumulates \p mat by the rotation about the Y axis that turns local +Z toward the unit direction (\p x, 0, \p z).
+
+    \warning (\p x, \p z) must be unit length.
+    \warning This routine clobbers XMTRX.
+
+    \param  mat     The matrix to accumulate into.
+    \param  x       X component of the unit direction.
+    \param  z       Z component of the unit direction.
+
+    \sa shz_xmtrx_rotate_y_xz(), shz_mat4x4_init_rotation_y_xz()
+*/
+SHZ_INLINE void shz_mat4x4_rotate_y_xz(shz_mat4x4_t* mat, float x, float z) SHZ_NOEXCEPT;
+
+/*! Multiplies and accumulates \p mat by the rotation about the Z axis that turns local +X toward the unit direction (\p x, \p y, 0).
+
+    \warning (\p x, \p y) must be unit length.
+    \warning This routine clobbers XMTRX.
+
+    \param  mat     The matrix to accumulate into.
+    \param  x       X component of the unit direction.
+    \param  y       Y component of the unit direction.
+
+    \sa shz_xmtrx_rotate_z_xy(), shz_mat4x4_init_rotation_z_xy()
+*/
+SHZ_INLINE void shz_mat4x4_rotate_z_xy(shz_mat4x4_t* mat, float x, float y) SHZ_NOEXCEPT;
+
+/*! Multiplies and accumulates \p mat by the rotation about the X axis that turns local +Z toward \p eye, as seen from \p pos.
+
+    \note If \p eye lies on the X axis through \p pos, the facing direction is undefined and
+          no rotation is applied.
+    \warning This routine clobbers XMTRX.
+
+    \param  mat     The matrix to accumulate into.
+    \param  pos     Position of the billboarded object, used only to compute the direction to \p eye.
+    \param  eye     Position to face, such as the camera eye, in the same space as \p pos.
+
+    \sa shz_xmtrx_billboard_x(), shz_mat4x4_init_billboard_x()
+*/
+SHZ_INLINE void shz_mat4x4_billboard_x(shz_mat4x4_t* mat, shz_vec3_t pos, shz_vec3_t eye) SHZ_NOEXCEPT;
+
+/*! Multiplies and accumulates \p mat by the rotation about the Y axis that turns local +Z toward \p eye, as seen from \p pos.
+
+    \note If \p eye lies on the Y axis through \p pos, the facing direction is undefined and
+          no rotation is applied.
+    \warning This routine clobbers XMTRX.
+
+    \param  mat     The matrix to accumulate into.
+    \param  pos     Position of the billboarded object, used only to compute the direction to \p eye.
+    \param  eye     Position to face, such as the camera eye, in the same space as \p pos.
+
+    \sa shz_xmtrx_billboard_y(), shz_mat4x4_init_billboard_y()
+*/
+SHZ_INLINE void shz_mat4x4_billboard_y(shz_mat4x4_t* mat, shz_vec3_t pos, shz_vec3_t eye) SHZ_NOEXCEPT;
+
+/*! Multiplies and accumulates \p mat by the rotation about the Z axis that turns local +X toward \p eye, as seen from \p pos.
+
+    \note If \p eye lies on the Z axis through \p pos, the facing direction is undefined and
+          no rotation is applied.
+    \warning This routine clobbers XMTRX.
+
+    \param  mat     The matrix to accumulate into.
+    \param  pos     Position of the billboarded object, used only to compute the direction to \p eye.
+    \param  eye     Position to face, such as the camera eye, in the same space as \p pos.
+
+    \sa shz_xmtrx_billboard_z(), shz_mat4x4_init_billboard_z()
+*/
+SHZ_INLINE void shz_mat4x4_billboard_z(shz_mat4x4_t* mat, shz_vec3_t pos, shz_vec3_t eye) SHZ_NOEXCEPT;
+
+/*! Equivalent to shz_mat4x4_rotate_xyz(), with 16-bit binary angles.
+
+    \warning This routine clobbers XMTRX.
+
+    \sa shz_mat4x4_rotate_xyz(), shz_xmtrx_rotate_xyz_u16()
+*/
+SHZ_INLINE void shz_mat4x4_rotate_xyz_u16(shz_mat4x4_t* mat, uint16_t xAngle, uint16_t yAngle, uint16_t zAngle) SHZ_NOEXCEPT;
+
+/*! Equivalent to shz_mat4x4_rotate_zyx(), with 16-bit binary angles.
+
+    \warning This routine clobbers XMTRX.
+*/
+SHZ_INLINE void shz_mat4x4_rotate_zyx_u16(shz_mat4x4_t* mat, uint16_t zAngle, uint16_t yAngle, uint16_t xAngle) SHZ_NOEXCEPT;
+
+/*! Equivalent to shz_mat4x4_rotate_zxy(), with 16-bit binary angles.
+
+    \warning This routine clobbers XMTRX.
+*/
+SHZ_INLINE void shz_mat4x4_rotate_zxy_u16(shz_mat4x4_t* mat, uint16_t zAngle, uint16_t xAngle, uint16_t yAngle) SHZ_NOEXCEPT;
+
+/*! Equivalent to shz_mat4x4_rotate_yxz(), with 16-bit binary angles.
+
+    \warning This routine clobbers XMTRX.
+*/
+SHZ_INLINE void shz_mat4x4_rotate_yxz_u16(shz_mat4x4_t* mat, uint16_t yAngle, uint16_t xAngle, uint16_t zAngle) SHZ_NOEXCEPT;
+
+/*! Equivalent to shz_mat4x4_rotate_yzx(), with 16-bit binary angles.
+
+    \warning This routine clobbers XMTRX.
+*/
+SHZ_INLINE void shz_mat4x4_rotate_yzx_u16(shz_mat4x4_t* mat, uint16_t yAngle, uint16_t zAngle, uint16_t xAngle) SHZ_NOEXCEPT;
+
 /*! Multiplies \p mat by a 3D rotation matrix about an arbitrary axis.
 
     Constructs a 4x4 rotation matrix of \p radians about the axis with the given
@@ -577,6 +924,40 @@ SHZ_INLINE void shz_mat4x4_rotate(shz_mat4x4_t* mat, float radians, float xAxis,
 */
 SHZ_INLINE void shz_mat4x4_rotate_dir(shz_mat4x4_t* mat, float radians, float x, float y, float z) SHZ_NOEXCEPT;
 
+/*! Equivalent to shz_mat4x4_rotate(), with a 16-bit binary angle (65536 per turn, the FSCA unit).
+
+    For games whose orientations are stored as 16-bit angles. Signed 16-bit angles can be passed
+    as they are. The angle goes to FSCA as given, where shz_mat4x4_rotate() scales radians back
+    to this unit and truncates with FTRC, which can land one unit short. The axis does not need
+    to be normalized.
+
+    \warning This routine clobbers XMTRX.
+
+    \param mat         The matrix to rotate in-place.
+    \param radians16   Angle of rotation, as a 16-bit binary angle.
+    \param xAxis       X component of the axis of rotation.
+    \param yAxis       Y component of the axis of rotation.
+    \param zAxis       Z component of the axis of rotation.
+
+    \sa shz_mat4x4_rotate(), shz_mat4x4_rotate_dir_u16(), shz_xmtrx_rotate_u16()
+*/
+SHZ_INLINE void shz_mat4x4_rotate_u16(shz_mat4x4_t* mat, uint16_t radians16, float xAxis, float yAxis, float zAxis) SHZ_NOEXCEPT;
+
+/*! Equivalent to shz_mat4x4_rotate_dir(), with a 16-bit binary angle.
+
+    \warning The vector components representing the axis of rotation must be prenormalized!
+    \warning This routine clobbers XMTRX.
+
+    \param mat         The matrix to rotate in-place.
+    \param radians16   Angle of rotation, as a 16-bit binary angle.
+    \param x           X component of the unit axis of rotation.
+    \param y           Y component of the unit axis of rotation.
+    \param z           Z component of the unit axis of rotation.
+
+    \sa shz_mat4x4_rotate_dir(), shz_mat4x4_rotate_u16(), shz_xmtrx_rotate_dir_u16()
+*/
+SHZ_INLINE void shz_mat4x4_rotate_dir_u16(shz_mat4x4_t* mat, uint16_t radians16, float x, float y, float z) SHZ_NOEXCEPT;
+
 //!@}
 
 /*! \name  Reverse GL Transformations
@@ -603,9 +984,9 @@ SHZ_INLINE void shz_mat4x4_scale_reverse(shz_mat4x4_t* mat, float x, float y, fl
     @{
 */
 
-/*! Multiplies two 4x4 matrices together, storing the result into a third.
+/*! Multiplies \p lhs by \p rhs, storing the result in \p mat and preserving XMTRX.
 
-    \warning This routine clobbers XMTRX.
+    \sa shz_xmtrx_load_apply_store_4x4()
 */
 SHZ_INLINE void shz_mat4x4_mult(shz_mat4x4_t* mat, const shz_mat4x4_t* lhs, const shz_mat4x4_t* rhs) SHZ_NOEXCEPT;
 
@@ -779,9 +1160,6 @@ SHZ_INLINE shz_vec3_t shz_mat4x4_transform_point3_transpose(const shz_mat4x4_t* 
     @{
 */
 
-//! Converts the given 4x4 orientation matrix into a quaternion.
-SHZ_INLINE shz_quat_t shz_mat4x4_to_quat(const shz_mat4x4_t* mat) SHZ_NOEXCEPT;
-
 /*! Stores the transpose of \p mat within \p out.
 
     \warning This routine clobbers XMTRX.
@@ -854,10 +1232,7 @@ SHZ_INLINE void shz_mat4x4_copy(shz_mat4x4_t* dst, const shz_mat4x4_t* src) SHZ_
 */
 SHZ_INLINE void shz_mat4x4_copy_unaligned(shz_mat4x4_t* dst, const float src[16]) SHZ_NOEXCEPT;
 
-/*! Swaps the contents of the two given matrices, \p matA and \p matB.
-
-    \warning This routine clobbers XMTRX.
-*/
+//! Swaps the contents of the two given matrices, \p matA and \p matB.
 SHZ_INLINE void shz_mat4x4_swap(shz_mat4x4_t* matA, shz_mat4x4_t* matB) SHZ_NOEXCEPT;
 
 /*! Adds and accumulates a scaled 4x4 matrix into the given matrix.
@@ -990,8 +1365,6 @@ SHZ_INLINE shz_vec3_t shz_mat3x3_transform_vec3_transpose(const shz_mat3x3_t* m,
 
 /*! Safely initializes the given matrix to the 4x4 identity matrix.
 
-    \warning This routine clobbers XMTRX.
-
     \deprecated
     shz_mat4x4_init_identity() is already safe now by default. This routine
     simply calls directly into it and should not be used.
@@ -1005,11 +1378,11 @@ SHZ_INLINE void shz_mat4x4_init_identity_safe(shz_mat4x4_t* mat) SHZ_NOEXCEPT;
 
     \deprecated
     Misnamed. This routine computes the adjugate, not an inverse, and simply calls directly into
-    shz_mat4x4_3x3_adjugate().
+    shz_mat4x4_adjugate_3x3().
 
-    \sa shz_mat4x4_3x3_adjugate()
+    \sa shz_mat4x4_adjugate_3x3()
 */
-SHZ_DEPRECATED("Misnamed. Use shz_mat4x4_3x3_adjugate().")
+SHZ_DEPRECATED("Misnamed. Use shz_mat4x4_adjugate_3x3().")
 SHZ_INLINE void shz_mat4x4_3x3_inverse_unscaled(const shz_mat4x4_t* mat4, shz_mat3x3_t* invmat3) SHZ_NOEXCEPT;
 
 /*! Deprecated way to add the given 3D vector components to the translational values of the given matrix.
@@ -1025,12 +1398,52 @@ SHZ_INLINE void shz_mat4x4_apply_translation(shz_mat4x4_t* mat, float x, float y
 /*! Deprecated way to multiply and accumulate the scale-related elements of the given matrix by the given 3D components.
 
     \deprecated
-    This routine has been renamed to shz_mat4x4_3x3_scale(), which it now forwards to.
+    This routine has been renamed to shz_mat4x4_scale_3x3(), which it now forwards to.
 
-    \sa shz_mat4x4_3x3_scale()
+    \sa shz_mat4x4_scale_3x3()
 */
-SHZ_DEPRECATED("Renamed to shz_mat4x4_3x3_scale().")
+SHZ_DEPRECATED("Renamed to shz_mat4x4_scale_3x3().")
 SHZ_INLINE void shz_mat4x4_apply_scale(shz_mat4x4_t* mat, float x, float y, float z) SHZ_NOEXCEPT;
+
+/*! Deprecated way to multiply and accumulate the scale-related elements of the given matrix by the given 3D components.
+
+    \deprecated
+    This routine has been renamed to shz_mat4x4_scale_3x3(), which it now forwards to.
+
+    \sa shz_mat4x4_scale_3x3()
+*/
+SHZ_DEPRECATED("Renamed to shz_mat4x4_scale_3x3().")
+SHZ_INLINE void shz_mat4x4_3x3_scale(shz_mat4x4_t* mat, float x, float y, float z) SHZ_NOEXCEPT;
+
+/*! Deprecated way to extract the top-left 3x3 of the given 4x4 matrix and compute its adjugate.
+
+    \deprecated
+    This routine has been renamed to shz_mat4x4_adjugate_3x3(), which it now forwards to.
+
+    \sa shz_mat4x4_adjugate_3x3()
+*/
+SHZ_DEPRECATED("Renamed to shz_mat4x4_adjugate_3x3().")
+SHZ_INLINE void shz_mat4x4_3x3_adjugate(const shz_mat4x4_t* mat4, shz_mat3x3_t* adjmat3) SHZ_NOEXCEPT;
+
+/*! Deprecated way to extract and invert the top-level 3x3 (which may be scaled) of the given 4x4 matrix.
+
+    \deprecated
+    This routine has been renamed to shz_mat4x4_inverse_3x3(), which it now forwards to.
+
+    \sa shz_mat4x4_inverse_3x3()
+*/
+SHZ_DEPRECATED("Renamed to shz_mat4x4_inverse_3x3().")
+SHZ_INLINE void shz_mat4x4_3x3_inverse(const shz_mat4x4_t* mat4, shz_mat3x3_t* invmat3) SHZ_NOEXCEPT;
+
+/*! Deprecated way to return the determinant of the given 4x4 matrix's internal top-level 3x3 matrix.
+
+    \deprecated
+    This routine has been renamed to shz_mat4x4_determinant_3x3(), which it now forwards to.
+
+    \sa shz_mat4x4_determinant_3x3()
+*/
+SHZ_DEPRECATED("Renamed to shz_mat4x4_determinant_3x3().")
+SHZ_INLINE float shz_mat4x4_3x3_determinant(const shz_mat4x4_t* mat) SHZ_NOEXCEPT;
 
 /*! Deprecated way to multiply \p mat by a rotation about the X axis.
 
@@ -1213,9 +1626,30 @@ SHZ_INLINE void shz_mat4x4_apply_permutation_yzwx(shz_mat4x4_t* mat) SHZ_NOEXCEP
 SHZ_DEPRECATED("Misnamed. Use shz_mat3x3_adjugate().")
 SHZ_INLINE void shz_mat3x3_inverse_unscaled(const shz_mat3x3_t* mat, shz_mat3x3_t* out) SHZ_NOEXCEPT;
 
+/*! Deprecated way to extract the rotation of the given 4x4 matrix as a quaternion.
+
+    \deprecated
+    This routine has been renamed to shz_mat4x4_get_rotation_quat(), which it now forwards to.
+
+    \sa shz_mat4x4_get_rotation_quat()
+*/
+SHZ_DEPRECATED("Renamed to shz_mat4x4_get_rotation_quat().")
+SHZ_INLINE shz_quat_t shz_mat4x4_to_quat(const shz_mat4x4_t* mat) SHZ_NOEXCEPT;
+
 //! @}
 
-#include "inline/shz_matrix.inl.h"
+#define SHZ_MATRIX_DECLARED_
+
+#include "shz_quat.h"
+#include "shz_xmtrx.h"
+
+#if defined(SHZ_QUAT_DECLARED_) && defined(SHZ_XMTRX_DECLARED_) && \
+    defined(SHZ_MATRIX_DECLARED_) && !defined(SHZ_LINALG_INL_)
+#   define SHZ_LINALG_INL_
+#   include "inline/shz_quat.inl.h"
+#   include "inline/shz_xmtrx.inl.h"
+#   include "inline/shz_matrix.inl.h"
+#endif
 
 SHZ_DECLS_END
 

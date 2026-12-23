@@ -3,7 +3,7 @@
  *
  *  This file provides the utility macros and constants needed for implementing
  *  compile/link-time version checking of the SH4ZAM library using C++.
- * 
+ *
  *  \author     2026 Falco Girgis
  *  \copyright  MIT License
  *
@@ -16,10 +16,8 @@
 
 #include "shz_version.h"
 
-#include <string>
-
 namespace shz {
-    
+
     //! Class representing a full SH4ZAM API version.
     class version {
         shz_version_t value_;    //!< Private packed value member.
@@ -47,16 +45,21 @@ namespace shz {
 
         //! Extracts the major component value from a full version.
         constexpr uint8_t major() const noexcept { return (value_ >> 24) & 0xff; }
-        
+
         //! Extracts the minor component value from a full version.
         constexpr uint16_t minor() const noexcept { return (value_ >> 8) & 0xffff; }
-        
+
         //! Extracts the patch component value from a full version.
         constexpr uint8_t patch() const noexcept { return value_ & 0xff; }
     };
 
     //! Alias for those who prefer POSIX-style.
     using version_t = version;
+
+    //! C++ wrapper for shz_backend_linked().
+    SHZ_FORCE_INLINE int backend_linked(void) noexcept {
+        return shz_backend_linked();
+    }
 }
 
 #endif

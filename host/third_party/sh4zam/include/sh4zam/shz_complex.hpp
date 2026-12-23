@@ -30,6 +30,7 @@
 #include "shz_cdefs.hpp"
 
 #ifdef SHZ_CPP20
+#   include <algorithm>
 #   include <compare>
 #endif
 
@@ -51,7 +52,7 @@ namespace shz {
 
         //! Value constructor, sets the imaginary component to `0` if none is supplied.
         SHZ_FORCE_INLINE complex(float re, float im = 0.0f) noexcept:
-            shz_complex_t({ re, im }) {}
+            shz_complex_t(shz_cinitf(re, im)) {}
 
         //! Converting constructor for initializing from the C base type.
         SHZ_FORCE_INLINE complex(const shz_complex_t& cplx) noexcept:
@@ -70,8 +71,7 @@ namespace shz {
 #ifdef SHZ_CPP23
         //! Overloaded subscript operator -- allows for indexing complex numbers like a 2-element array.
         SHZ_FORCE_INLINE auto& operator[](this auto&& self, size_t index) noexcept {
-            using Elem = std::conditional_t<std::is_const_v<std::remove_reference_t<decltype(self)>>, const float, float>;
-            return reinterpret_cast<Elem*>(&self)[index];
+            return self.e[index];
         }
 
         //! Returns an iterator to the beginning of the vector -- For STL support.
@@ -81,7 +81,7 @@ namespace shz {
 
         //! Returns an iterator to the end of the vector -- For STL support.
         SHZ_FORCE_INLINE auto end(this auto&& self) noexcept {
-            return &self[2];
+            return self.e + 2;
         }
 
         //! Overloaded space-ship operator, for generic lexicographical comparison of vectors.
@@ -89,10 +89,14 @@ namespace shz {
             return std::lexicographical_compare_three_way(lhs.begin(), lhs.end(), rhs.begin(), rhs.end());
         }
 
-        //! Generic overloaded operator for assigning a generic "this" type to volatile reference to base C type.
+        //! Assigns a C complex number to a mutable or volatile complex number.
         template<typename T>
-        SHZ_FORCE_INLINE auto&& operator=(this T&& self, volatile shz_complex_t other) noexcept {
-            const_cast<std::remove_cvref_t<T>&>(self) = complex(const_cast<shz_complex_t&>(other));
+            requires (!std::is_const_v<std::remove_reference_t<T>>)
+        SHZ_FORCE_INLINE auto&& operator=(this T&& self, shz_complex_t other) noexcept {
+            // Apple Clang 21 can drop volatile stores through real and imag.
+            // Use the base array even if a derived class hides e.
+            for(size_t i = 0; i < 2; ++i)
+                self.shz_complex_t::e[i] = other.e[i];
             return std::forward<T>(self);
         }
 #endif

@@ -3,7 +3,7 @@
  *
  *  This file provides the utility macros and constants needed for implementing
  *  compile/link-time version checking of the SH4ZAM library.
- * 
+ *
  *  \author     2026 Falco Girgis
  *  \copyright  MIT License
  *
@@ -16,6 +16,8 @@
 
 #include <stdint.h>
 
+#include "shz_cdefs.h"
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -26,7 +28,7 @@ extern "C" {
 */
 
 #define SHZ_VERSION_MAJOR   0   //!< Compile-time SH4ZAM major version.
-#define SHZ_VERSION_MINOR   10   //!< Compile-time SH4ZAM minor version.
+#define SHZ_VERSION_MINOR   11   //!< Compile-time SH4ZAM minor version.
 #define SHZ_VERSION_PATCH   0   //!< Compile-time Sh4ZAM patch version.
 
 //! Current SH4ZAM full compile-time version identifier, integer-compatible.
@@ -65,6 +67,9 @@ shz_version_t shz_version_linked(void);
 
 //! Extracts the individual version component values from a full version.
 void shz_version_fields(shz_version_t version, uint8_t* major, uint16_t* minor, uint8_t* patch);
+
+//! Returns the integer ID for which SHZ_BACKEND the linked-to library was built with.
+int shz_backend_linked(void);
 
 //! @}
 

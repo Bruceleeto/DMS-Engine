@@ -1,16 +1,10 @@
 /*! \file
- *  \brief   Memory API 
+ *  \brief   Memory API
  *  \ingroup memory
  *
- *  API built around copying, assigning, and working with memory.
- *
- *  \todo
- *      - shz_macw()
- *      - shz_memset2()
- *      - shz_memset4()
- *      - shz_memset32()
- *      - shz_memset()
- *      - shz_memmoveN()
+ *  API built around copying, assigning, and working with memory, providing
+ *  drop-in replacements for standard C's memcpy(), memset(), and memmove()
+ *  routines along with hand-optimized special-purpose routines.
  *
  * \author 2025, 2026 Falco Girgis
  * \author 2020 MoopTheHedgehog
@@ -37,12 +31,100 @@
         - cache operations
         - memcpy()-type routines
 
-    \note
+    \warning
     memcpy()-like routines will typically always check for
     proper alignment and size increments of parameters using
     assert(), so make sure to build a release build (-DNDEBUG)
     for maximal gainz, when not debugging.
+
+    \note
+    On the Dreamcast, you can replace the C library's slow memcpy(), memset(),
+    and memmove() across your entire program, including within KallistiOS and
+    any other libraries, by adding this to your linker flags:
+
+        -Wl,--defsym=_memcpy=_shz_memcpy,--defsym=_memset=_shz_memset,--defsym=_memmove=_shz_memmove
+
+    Only do this with the SH4 back-end: the SW back-end is implemented with the
+    C library's routines, so they would end up calling themselves forever.
+    Calling shz_memcpy(), shz_memset(), and shz_memmove() directly is still the
+    fastest option for hot code, since they can be inlined.
  */
+
+/*! \def    SHZ_MEMCPY_SMALL
+    \brief  Optimizes shz_memcpy() for size, rather than performance.
+
+    Defaults to 1 when compiling for size (`-Os` or `-Oz`) and to 0 otherwise.
+    When it is 1, the SH4 back-end moves its inline handling of misaligned,
+    runtime-sized copies of 32 bytes or less out of line, into
+    the same routine that already handles larger misaligned copies.
+
+    This removes about 24 instructions from every runtime-sized shz_memcpy()
+    call site whose pointer types aren't proven 4-byte aligned. Misaligned
+    copies of 1 to 32 bytes become roughly 30-50% slower. Aligned copies and
+    constant-sized copies are unaffected.
+
+    It only affects translation units compiled with it, so only define it for
+    translation units in the cold paths, which you'd typically use `-Os` with.
+
+    \sa shz_memcpy()
+*/
+#ifndef SHZ_MEMCPY_SMALL
+#   ifndef __OPTIMIZE_SIZE__
+#       define SHZ_MEMCPY_SMALL 0
+#   else
+#       define SHZ_MEMCPY_SMALL 1
+#   endif
+#endif
+
+/*! \def    SHZ_MEMSET_SMALL
+    \brief  Optimizes shz_memset() for size, rather than performance.
+
+    Defaults to 1 when compiling for size (`-Os` or `-Oz`) and to 0 otherwise.
+    When it is 1, the SH4 back-end replaces its inline handling of
+    runtime-sized fills with a call to a single shared routine. The same goes
+    for constant-sized fills of 65 to 95 bytes, or of 33 to 95 bytes when the
+    pointer type isn't proven 4-byte aligned. Other constant-sized fills are
+    unaffected.
+
+    This removes about 38 to 68 instructions from every runtime-sized
+    shz_memset() call site, leaving only the function call. Runtime-sized fills
+    of 1 to 16 bytes become roughly 15-65% slower, with the difference shrinking
+    as the size grows. Those through pointer types proven 4-byte aligned become
+    roughly 35-65% slower up to 64 bytes.
+
+    It only affects translation units compiled with it, so only define it for
+    translation units in the cold paths, which you'd typically use `-Os` with.
+
+    \sa shz_memset()
+*/
+#ifndef SHZ_MEMSET_SMALL
+#   ifndef __OPTIMIZE_SIZE__
+#       define SHZ_MEMSET_SMALL 0
+#   else
+#       define SHZ_MEMSET_SMALL 1
+#   endif
+#endif
+
+/*! \def    SHZ_MEMMOVE_SMALL
+    \brief  Optimizes shz_memmove() for size, rather than performance.
+
+    Defaults to 1 when compiling for size (`-Os` or `-Oz`) and to 0 otherwise.
+    When it is 1, the SH4 back-end replaces its inline handling of
+    constant-sized moves with a call to the same routine that already handles
+    runtime-sized moves. Runtime-sized moves are unaffected.
+
+    It only affects translation units compiled with it, so only define it for
+    translation units in the cold paths, which you'd typically use `-Os` with.
+
+    \sa shz_memmove()
+*/
+#ifndef SHZ_MEMMOVE_SMALL
+#   ifndef __OPTIMIZE_SIZE__
+#       define SHZ_MEMMOVE_SMALL 0
+#   else
+#       define SHZ_MEMMOVE_SMALL 1
+#   endif
+#endif
 
  //! Used to prepopulate the cache line mapping to the given address, before it is used.
  #define SHZ_PREFETCH(ptr)  SHZ_PREFETCH_(ptr)
@@ -54,37 +136,68 @@ SHZ_DECLS_BEGIN
     @{
 */
 
-/*! Generic drop-in fast memcpy() replacement.
+/*! Generic, drop-in faster memcpy() replacement.
 
     Copies \p bytes from \p src to \p dst, determining the most efficient
     specialization to call into at run-time, returning \p dst.
 
     There are no alignment or size requirements for this routine, but it is
     specifically optimized for 2-, 4-, 8-, and 32-byte alignments, with
-    bigger alignments bringing bigger gainz.
+    bigger alignments bringing bigger gainz, with 8-byte aligned sources
+    and 32-byte aligned destinations being the maximum for performance.
 
     \note
-    When you know of and can control the \p src and \p dst alignments and
-    batch sizes, you can micro-optimize by calling into the most specific
-    memcpy() specialization for your given scenario, over just using this
-    generic implementation, which must choose which one to use at run-time.
+    This is implemented as a macro so that certain back-ends may opt to forward
+    it directly to the compiler, allowing it to emit its own builtin calls. You
+    should always call shz_memcpy() through the macro, whenever possible, but
+    should you need an actual function call or function pointer, you can escape
+    the macro and call directly into the function by using parenthesis:
+
+        (shz_memcpy)(dst, src, bytes);
 
     \warning
     \p dst and \p src buffers should not be overlapping.
 
-    \param  dst     Destination buffer to copy into.
-    \param  src     Source buffer to copy from.
-    \param  bytes   Total number of bytes to copy.
+    \param  dst         Destination buffer to copy into.
+    \param  src         Source buffer to copy from.
+    \param  bytes       Total number of bytes to copy.
 
-    \returns        \p dst buffer pointer.
+    \returns            \p dst buffer pointer.
 
     \sa shz_memcpy1(), shz_memcpy2(), shz_memcpy4(), shz_memcpy8(), shz_memcpy32(),
     shz_memcpy64(), shz_memcpy128()
 */
-SHZ_ACCESS(write_only, 1, 3) SHZ_ACCESS(read_only, 2, 3)
-SHZ_INLINE void* shz_memcpy(      void* SHZ_RESTRICT dst,
-                            const void* SHZ_RESTRICT src,
-                                 size_t              bytes) SHZ_NOEXCEPT;
+ #define shz_memcpy(dst, src, bytes)    shz_memcpy_(dst, src, bytes)
+
+ /*! Generic, drop-in faster memset() replacement.
+
+    Fills the given number of \p bytes in the \p dst buffer with the given
+    \p value.
+
+    There are no alignment or size requirements for \p dst; however, it is
+    able to fill the buffer faster and faster for large fills as alignment
+    increases, from 2-, 4-, 8-, and 32-byte alignments, with bigger
+    alignments yielding bigger gainz.
+
+    \note
+    This is implemented as a macro so that certain back-ends may opt to forward
+    it directly to the compiler, allowing it to emit its own builtin calls. You
+    should always call shz_memset() through the macro, whenever possible, but
+    should you need an actual function call or function pointer, you can escape
+    the macro and call directly into the function by using parenthesis:
+
+        (shz_memset)(dst, value, bytes);
+
+    \param  dst     Destination buffer to fill.
+    \param  value   Byte value to fill the buffer with.
+    \param  bytes   Total number of bytes to fill buffer with.
+
+    \returns        \p dst buffer pointer.
+
+    \sa shz_memset8()
+ */
+#define shz_memset(dst, value, bytes)   shz_memset_(dst, value, bytes)
+
 
 /*! Generic drop-in fast memmove() replacement.
 
@@ -95,10 +208,24 @@ SHZ_INLINE void* shz_memcpy(      void* SHZ_RESTRICT dst,
 
     There is no alignment or size requirement for this routine.
 
+    \note
+    This is implemented as a macro so that certain back-ends may opt to forward
+    it directly to the compiler, allowing it to emit its own builtin calls. You
+    should always call shz_memmove() through the macro, whenever possible, but
+    should you need an actual function call or function pointer, you can escape
+    the macro and call directly into the function by using parenthesis:
+
+        (shz_memmove)(dst, src, bytes);
+
+    \param  dst         Destination buffer to copy into.
+    \param  src         Source buffer to copy from.
+    \param  bytes       Total number of bytes to copy.
+
+    \returns            \p dst buffer pointer.
+
     \sa shz_memcpy()
 */
-SHZ_ACCESS(write_only, 1, 3) SHZ_ACCESS(read_only, 2, 3)
-SHZ_INLINE void* shz_memmove(void* dst, const void* src, size_t bytes) SHZ_NOEXCEPT;
+#define shz_memmove(dst, src, bytes)    shz_memmove_(dst, src, bytes)
 
 //! @}
 

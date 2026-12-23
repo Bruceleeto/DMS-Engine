@@ -130,19 +130,85 @@ SHZ_FORCE_INLINE shz_vec4_t shz_vec4_mul(shz_vec4_t vec1, shz_vec4_t vec2) SHZ_N
 }
 
 SHZ_FORCE_INLINE shz_vec2_t shz_vec2_div(shz_vec2_t vec1, shz_vec2_t vec2) SHZ_NOEXCEPT {
-    return shz_vec2_init(shz_divf(vec1.x, vec2.x), shz_divf(vec1.y, vec2.y));
+    return shz_vec2_init(vec1.x / vec2.x, shz_divf(vec1.y, vec2.y));
 }
 
 SHZ_FORCE_INLINE shz_vec3_t shz_vec3_div(shz_vec3_t vec1, shz_vec3_t vec2) SHZ_NOEXCEPT {
-    return shz_vec2_vec3(shz_vec2_div(vec1.xy, vec2.xy), shz_divf(vec1.z, vec2.z));
+    shz_vec3_t out;
+
+    out.x = vec1.x / vec2.x;
+    SHZ_INSTR_BARRIER();
+    out.y = shz_divf(vec1.y, vec2.y);
+    SHZ_INSTR_BARRIER();
+    out.z = vec1.z / vec2.z;
+
+    return out;
 }
 
 SHZ_FORCE_INLINE shz_vec4_t shz_vec4_div(shz_vec4_t vec1, shz_vec4_t vec2) SHZ_NOEXCEPT {
 #if SHZ_BACKEND == SHZ_SPU
     return shz_vec4_div_spu(vec1, vec2);
 #else
-    return shz_vec3_vec4(shz_vec3_div(vec1.xyz, vec2.xyz), shz_divf(vec1.w, vec2.w));
+    shz_vec4_t out;
+
+    out.x = vec1.x / vec2.x;
+    SHZ_INSTR_BARRIER();
+    out.y = shz_divf(vec1.y, vec2.y);
+    SHZ_INSTR_BARRIER();
+    out.z = vec1.z / vec2.z;
+    SHZ_INSTR_BARRIER();
+    out.w = shz_divf(vec1.w, vec2.w);
+
+    return out;
 #endif
+}
+
+SHZ_FORCE_INLINE shz_vec2_t shz_vec2_div_fsrra(shz_vec2_t vec1, shz_vec2_t vec2) SHZ_NOEXCEPT {
+    return shz_vec2_init(vec1.x / vec2.x, shz_divf_fsrra(vec1.y, vec2.y));
+}
+
+SHZ_FORCE_INLINE shz_vec3_t shz_vec3_div_fsrra(shz_vec3_t vec1, shz_vec3_t vec2) SHZ_NOEXCEPT {
+    return shz_vec2_vec3(shz_vec2_div_fsrra(vec1.xy, vec2.xy), shz_divf_fsrra(vec1.z, vec2.z));
+}
+
+SHZ_FORCE_INLINE shz_vec4_t shz_vec4_div_fsrra(shz_vec4_t vec1, shz_vec4_t vec2) SHZ_NOEXCEPT {
+#if SHZ_BACKEND == SHZ_SPU
+    return shz_vec4_div_spu(vec1, vec2);
+#else
+    return shz_vec4_init(vec1.x / vec2.x, shz_divf_fsrra(vec1.y, vec2.y),
+                         vec1.z / vec2.z, shz_divf_fsrra(vec1.w, vec2.w));
+#endif
+}
+
+SHZ_FORCE_INLINE shz_vec2_t shz_vec2_divf(shz_vec2_t num, float denom) SHZ_NOEXCEPT {
+    return shz_vec2_scale(num, 1.0f / denom);
+}
+
+SHZ_FORCE_INLINE shz_vec3_t shz_vec3_divf(shz_vec3_t num, float denom) SHZ_NOEXCEPT {
+    return shz_vec3_scale(num, 1.0f / denom);
+}
+
+SHZ_FORCE_INLINE shz_vec4_t shz_vec4_divf(shz_vec4_t num, float denom) SHZ_NOEXCEPT {
+    return shz_vec4_scale(num, 1.0f / denom);
+}
+
+SHZ_FORCE_INLINE shz_vec2_t shz_vec2_divf_fsrra(shz_vec2_t num, float denom) SHZ_NOEXCEPT {
+    return shz_vec2_init(num.x / denom, shz_divf_fsrra(num.y, denom));
+}
+
+SHZ_FORCE_INLINE shz_vec3_t shz_vec3_divf_fsrra(shz_vec3_t num, float denom) SHZ_NOEXCEPT {
+    const float inv_fdiv  = 1.0f / denom;
+    const float inv_fsrra = shz_invf_fsrra(denom);
+
+    return shz_vec3_init(num.x * inv_fdiv, num.y * inv_fsrra, num.z * inv_fdiv);
+}
+
+SHZ_FORCE_INLINE shz_vec4_t shz_vec4_divf_fsrra(shz_vec4_t num, float denom) SHZ_NOEXCEPT {
+    const float inv_fdiv  = 1.0f / denom;
+    const float inv_fsrra = shz_invf_fsrra(denom);
+
+    return shz_vec4_init(num.x * inv_fdiv, num.y * inv_fsrra,
+                         num.z * inv_fdiv, num.w * inv_fsrra);
 }
 
 SHZ_FORCE_INLINE shz_vec2_t shz_vec2_scale(shz_vec2_t vec, float factor) SHZ_NOEXCEPT {
@@ -235,10 +301,10 @@ SHZ_FORCE_INLINE shz_vec4_t shz_vec4_normalize(shz_vec4_t vec) SHZ_NOEXCEPT {
 }
 
 SHZ_FORCE_INLINE shz_vec2_t shz_vec2_normalize_or(shz_vec2_t vec, shz_vec2_t alt) SHZ_NOEXCEPT {
-    const float sqr_mag = shz_vec2_magnitude_sqr(vec);
+    const float      sqr_mag = shz_vec2_magnitude_sqr(vec);
+    const shz_vec2_t unit    = shz_vec2_scale(vec, shz_inv_sqrtf_fsrra(sqr_mag));
 
-    return (sqr_mag == 0.0f)?
-        alt : shz_vec2_scale(vec, shz_inv_sqrtf_fsrra(sqr_mag));
+    return SHZ_UNLIKELY(sqr_mag == 0.0f)? alt : unit;
 }
 
 SHZ_FORCE_INLINE shz_vec3_t shz_vec3_normalize_or(shz_vec3_t vec, shz_vec3_t alt) SHZ_NOEXCEPT {
@@ -296,18 +362,34 @@ SHZ_FORCE_INLINE shz_vec4_t shz_vec4_neg(shz_vec4_t vec) SHZ_NOEXCEPT {
 }
 
 SHZ_FORCE_INLINE shz_vec2_t shz_vec2_inv(shz_vec2_t vec) SHZ_NOEXCEPT {
-    return shz_vec2_init(shz_invf(vec.x), shz_invf(vec.y));
+    return shz_vec2_init(1.0f / vec.x, 1.0f / vec.y);
 }
 
 SHZ_FORCE_INLINE shz_vec3_t shz_vec3_inv(shz_vec3_t vec) SHZ_NOEXCEPT {
-    return shz_vec2_vec3(shz_vec2_inv(vec.xy), shz_invf(vec.z));
-}   
+    return shz_vec3_init(1.0f / vec.x, 1.0f / vec.y, 1.0f / vec.z);
+}
 
 SHZ_FORCE_INLINE shz_vec4_t shz_vec4_inv(shz_vec4_t vec) SHZ_NOEXCEPT {
 #if SHZ_BACKEND == SHZ_SPU
     return shz_vec4_div(shz_vec4_fill(1.0f), vec);
 #else
-    return shz_vec3_vec4(shz_vec3_inv(vec.xyz), shz_invf(vec.w));
+    return shz_vec4_init(1.0f / vec.x, 1.0f / vec.y, 1.0f / vec.z, 1.0f / vec.w);
+#endif
+}
+
+SHZ_FORCE_INLINE shz_vec2_t shz_vec2_inv_fsrra(shz_vec2_t vec) SHZ_NOEXCEPT {
+    return shz_vec2_init(1.0f / vec.x, shz_invf_fsrra(vec.y));
+}
+
+SHZ_FORCE_INLINE shz_vec3_t shz_vec3_inv_fsrra(shz_vec3_t vec) SHZ_NOEXCEPT {
+    return shz_vec2_vec3(shz_vec2_inv_fsrra(vec.xy), shz_invf_fsrra(vec.z));
+}
+
+SHZ_FORCE_INLINE shz_vec4_t shz_vec4_inv_fsrra(shz_vec4_t vec) SHZ_NOEXCEPT {
+#if SHZ_BACKEND == SHZ_SPU
+    return shz_vec4_div(shz_vec4_fill(1.0f), vec);
+#else
+    return shz_vec3_vec4(shz_vec3_inv_fsrra(vec.xyz), shz_invf_fsrra(vec.w));
 #endif
 }
 
@@ -514,35 +596,123 @@ SHZ_FORCE_INLINE shz_vec3_t shz_vec3_from_angles_deg(float azimuth, float elevat
     return shz_vec3_from_sincos(shz_sincosf_deg(azimuth), shz_sincosf_deg(elevation));
 }
 
-SHZ_FORCE_INLINE shz_vec2_t shz_vec2_rotate(shz_vec2_t vec, float radians) SHZ_NOEXCEPT {
-    shz_sincos_t sincos = shz_sincosf(radians);
-
-    return shz_vec2_init(vec.x * sincos.cos - vec.y * sincos.sin,
-                         vec.x * sincos.sin + vec.y * sincos.cos);
+SHZ_FORCE_INLINE shz_vec2_t shz_vec2_rotate_(shz_vec2_t vec, shz_sincos_t sc) SHZ_NOEXCEPT {
+    return shz_vec2_init(vec.x * sc.cos - vec.y * sc.sin,
+                         vec.x * sc.sin + vec.y * sc.cos);
 }
 
-SHZ_FORCE_INLINE shz_vec3_t shz_vec3_rotate_x(shz_vec3_t vec, float radians) SHZ_NOEXCEPT {
-    const shz_sincos_t sc = shz_sincosf(radians);
-
+SHZ_FORCE_INLINE shz_vec3_t shz_vec3_rotate_x_(shz_vec3_t vec, shz_sincos_t sc) SHZ_NOEXCEPT {
     return shz_vec3_init(vec.x,
                          vec.y * sc.cos - vec.z * sc.sin,
                          vec.y * sc.sin + vec.z * sc.cos);
 }
 
-SHZ_FORCE_INLINE shz_vec3_t shz_vec3_rotate_y(shz_vec3_t vec, float radians) SHZ_NOEXCEPT {
-    const shz_sincos_t sc = shz_sincosf(radians);
-
+SHZ_FORCE_INLINE shz_vec3_t shz_vec3_rotate_y_(shz_vec3_t vec, shz_sincos_t sc) SHZ_NOEXCEPT {
     return shz_vec3_init(vec.x * sc.cos + vec.z * sc.sin,
                          vec.y,
                          vec.z * sc.cos - vec.x * sc.sin);
 }
 
-SHZ_FORCE_INLINE shz_vec3_t shz_vec3_rotate_z(shz_vec3_t vec, float radians) SHZ_NOEXCEPT {
-    const shz_sincos_t sc = shz_sincosf(radians);
-
+SHZ_FORCE_INLINE shz_vec3_t shz_vec3_rotate_z_(shz_vec3_t vec, shz_sincos_t sc) SHZ_NOEXCEPT {
     return shz_vec3_init(vec.x * sc.cos - vec.y * sc.sin,
                          vec.x * sc.sin + vec.y * sc.cos,
                          vec.z);
+}
+
+SHZ_FORCE_INLINE shz_vec2_t shz_vec2_rotate(shz_vec2_t vec, float radians) SHZ_NOEXCEPT {
+    return shz_vec2_rotate_(vec, shz_sincosf(radians));
+}
+
+SHZ_FORCE_INLINE shz_vec3_t shz_vec3_rotate_x(shz_vec3_t vec, float radians) SHZ_NOEXCEPT {
+    return shz_vec3_rotate_x_(vec, shz_sincosf(radians));
+}
+
+SHZ_FORCE_INLINE shz_vec3_t shz_vec3_rotate_y(shz_vec3_t vec, float radians) SHZ_NOEXCEPT {
+    return shz_vec3_rotate_y_(vec, shz_sincosf(radians));
+}
+
+SHZ_FORCE_INLINE shz_vec3_t shz_vec3_rotate_z(shz_vec3_t vec, float radians) SHZ_NOEXCEPT {
+    return shz_vec3_rotate_z_(vec, shz_sincosf(radians));
+}
+
+SHZ_FORCE_INLINE shz_vec3_t shz_vec3_rotate_xyz(shz_vec3_t vec, float xRadians, float yRadians, float zRadians) SHZ_NOEXCEPT {
+    return shz_vec3_rotate_x(shz_vec3_rotate_y(shz_vec3_rotate_z(vec, zRadians), yRadians), xRadians);
+}
+
+SHZ_FORCE_INLINE shz_vec3_t shz_vec3_rotate_zyx(shz_vec3_t vec, float zRadians, float yRadians, float xRadians) SHZ_NOEXCEPT {
+    return shz_vec3_rotate_z(shz_vec3_rotate_y(shz_vec3_rotate_x(vec, xRadians), yRadians), zRadians);
+}
+
+SHZ_FORCE_INLINE shz_vec3_t shz_vec3_rotate_zxy(shz_vec3_t vec, float zRadians, float xRadians, float yRadians) SHZ_NOEXCEPT {
+    return shz_vec3_rotate_z(shz_vec3_rotate_x(shz_vec3_rotate_y(vec, yRadians), xRadians), zRadians);
+}
+
+SHZ_FORCE_INLINE shz_vec3_t shz_vec3_rotate_yxz(shz_vec3_t vec, float yRadians, float xRadians, float zRadians) SHZ_NOEXCEPT {
+    return shz_vec3_rotate_y(shz_vec3_rotate_x(shz_vec3_rotate_z(vec, zRadians), xRadians), yRadians);
+}
+
+SHZ_FORCE_INLINE shz_vec3_t shz_vec3_rotate_yzx(shz_vec3_t vec, float yRadians, float zRadians, float xRadians) SHZ_NOEXCEPT {
+    return shz_vec3_rotate_y(shz_vec3_rotate_z(shz_vec3_rotate_x(vec, xRadians), zRadians), yRadians);
+}
+
+SHZ_FORCE_INLINE shz_vec3_t shz_vec3_rotate_dir(shz_vec3_t vec, float angle, shz_vec3_t axis) SHZ_NOEXCEPT {
+#if SHZ_BACKEND == SHZ_SH4
+    return shz_vec3_rotate_dir_sh4(vec, shz_sincosf(angle), axis);
+#else
+    return shz_vec3_rotate_dir_sw(vec, shz_sincosf(angle), axis);
+#endif
+}
+
+SHZ_FORCE_INLINE shz_vec3_t shz_vec3_rotate(shz_vec3_t vec, float angle, shz_vec3_t axis) SHZ_NOEXCEPT {
+    return shz_vec3_rotate_dir(vec, angle, shz_vec3_normalize(axis));
+}
+
+SHZ_FORCE_INLINE shz_vec2_t shz_vec2_rotate_u16(shz_vec2_t vec, uint16_t radians16) SHZ_NOEXCEPT {
+    return shz_vec2_rotate_(vec, shz_sincosu16(radians16));
+}
+
+SHZ_FORCE_INLINE shz_vec3_t shz_vec3_rotate_x_u16(shz_vec3_t vec, uint16_t radians16) SHZ_NOEXCEPT {
+    return shz_vec3_rotate_x_(vec, shz_sincosu16(radians16));
+}
+
+SHZ_FORCE_INLINE shz_vec3_t shz_vec3_rotate_y_u16(shz_vec3_t vec, uint16_t radians16) SHZ_NOEXCEPT {
+    return shz_vec3_rotate_y_(vec, shz_sincosu16(radians16));
+}
+
+SHZ_FORCE_INLINE shz_vec3_t shz_vec3_rotate_z_u16(shz_vec3_t vec, uint16_t radians16) SHZ_NOEXCEPT {
+    return shz_vec3_rotate_z_(vec, shz_sincosu16(radians16));
+}
+
+SHZ_FORCE_INLINE shz_vec3_t shz_vec3_rotate_xyz_u16(shz_vec3_t vec, uint16_t xAngle, uint16_t yAngle, uint16_t zAngle) SHZ_NOEXCEPT {
+    return shz_vec3_rotate_x_u16(shz_vec3_rotate_y_u16(shz_vec3_rotate_z_u16(vec, zAngle), yAngle), xAngle);
+}
+
+SHZ_FORCE_INLINE shz_vec3_t shz_vec3_rotate_zyx_u16(shz_vec3_t vec, uint16_t zAngle, uint16_t yAngle, uint16_t xAngle) SHZ_NOEXCEPT {
+    return shz_vec3_rotate_z_u16(shz_vec3_rotate_y_u16(shz_vec3_rotate_x_u16(vec, xAngle), yAngle), zAngle);
+}
+
+SHZ_FORCE_INLINE shz_vec3_t shz_vec3_rotate_zxy_u16(shz_vec3_t vec, uint16_t zAngle, uint16_t xAngle, uint16_t yAngle) SHZ_NOEXCEPT {
+    return shz_vec3_rotate_z_u16(shz_vec3_rotate_x_u16(shz_vec3_rotate_y_u16(vec, yAngle), xAngle), zAngle);
+}
+
+SHZ_FORCE_INLINE shz_vec3_t shz_vec3_rotate_yxz_u16(shz_vec3_t vec, uint16_t yAngle, uint16_t xAngle, uint16_t zAngle) SHZ_NOEXCEPT {
+    return shz_vec3_rotate_y_u16(shz_vec3_rotate_x_u16(shz_vec3_rotate_z_u16(vec, zAngle), xAngle), yAngle);
+}
+
+SHZ_FORCE_INLINE shz_vec3_t shz_vec3_rotate_yzx_u16(shz_vec3_t vec, uint16_t yAngle, uint16_t zAngle, uint16_t xAngle) SHZ_NOEXCEPT {
+    return shz_vec3_rotate_y_u16(shz_vec3_rotate_z_u16(shz_vec3_rotate_x_u16(vec, xAngle), zAngle), yAngle);
+}
+
+SHZ_FORCE_INLINE shz_vec3_t shz_vec3_rotate_dir_u16(shz_vec3_t vec, uint16_t radians16, shz_vec3_t axis) SHZ_NOEXCEPT {
+#if SHZ_BACKEND == SHZ_SH4
+    return shz_vec3_rotate_dir_sh4(vec, shz_sincosu16(radians16), axis);
+#else
+    return shz_vec3_rotate_dir_sw(vec, shz_sincosu16(radians16), axis);
+#endif
+}
+
+SHZ_FORCE_INLINE shz_vec3_t shz_vec3_rotate_u16(shz_vec3_t vec, uint16_t radians16, shz_vec3_t axis) SHZ_NOEXCEPT {
+    return shz_vec3_rotate_dir_u16(vec, radians16, shz_vec3_normalize(axis));
 }
 
 SHZ_INLINE shz_vec2_t shz_vec2_refract(shz_vec2_t incidence, shz_vec2_t normal, float eta) SHZ_NOEXCEPT {
@@ -629,11 +799,25 @@ SHZ_FORCE_INLINE shz_vec3_t shz_vec3_barycenter(shz_vec3_t p,
                                                 shz_vec3_t a,
                                                 shz_vec3_t b,
                                                 shz_vec3_t c) SHZ_NOEXCEPT {
-#if SHZ_BACKEND == SHZ_SH4
-    return shz_vec3_barycenter_sh4(p, a, b, c);
-#else
-    return shz_vec3_barycenter_sw(p, a, b, c);
-#endif
+    shz_vec3_t r;
+
+    shz_vec3_t v0 = shz_vec3_sub(b, a);
+    shz_vec3_t v1 = shz_vec3_sub(c, a);
+    shz_vec3_t v2 = shz_vec3_sub(p, a);
+
+    float d00 = shz_vec3_magnitude_sqr(v0);
+    float d01 = shz_vec3_dot(v0, v1);
+    float d11 = shz_vec3_magnitude_sqr(v1);
+    shz_vec2_t d2 = shz_vec3_dot2(v2, v0, v1);
+    float d20 = d2.x;
+    float d21 = d2.y;
+    float inv_denom = shz_invf(d00 * d11 - d01 * d01);
+
+    r.y = (d11 * d20 - d01 * d21) * inv_denom;
+    r.z = (d00 * d21 - d01 * d20) * inv_denom;
+    r.x = 1.0f - (r.z + r.y);
+
+    return r;
 }
 
 SHZ_INLINE shz_vec3_t shz_vec3_perp(shz_vec3_t vec) SHZ_NOEXCEPT {
@@ -652,12 +836,66 @@ SHZ_INLINE shz_vec3_t shz_vec3_perp(shz_vec3_t vec) SHZ_NOEXCEPT {
     return shz_vec3_cross(vec, cardinal_axis);
 }
 
+SHZ_FORCE_INLINE shz_vec2_t shz_vec2_perp(shz_vec2_t vec) SHZ_NOEXCEPT {
+    return shz_vec2_init(-vec.y, vec.x);
+}
+
+SHZ_FORCE_INLINE shz_vec2_t shz_vec2_perp_neg(shz_vec2_t vec) SHZ_NOEXCEPT {
+    return shz_vec2_init(vec.y, -vec.x);
+}
+
+SHZ_FORCE_INLINE shz_vec2_t shz_vec2_reject(shz_vec2_t v1, shz_vec2_t v2) SHZ_NOEXCEPT {
+    float mag = shz_divf_fsrra(shz_vec2_dot(v1, v2), shz_vec2_magnitude_sqr(v2));
+
+    return shz_vec2_sub(v1, shz_vec2_scale(v2, mag));
+}
+
+SHZ_FORCE_INLINE shz_vec2_t shz_vec2_reject_safe(shz_vec2_t v1, shz_vec2_t v2) SHZ_NOEXCEPT {
+    float v1dv2 = shz_vec2_dot(v1, v2);
+    float v2dv2 = shz_vec2_magnitude_sqr(v2);
+
+    if(SHZ_UNLIKELY(v2dv2 == 0.0f))
+        return v1;
+
+    float mag = shz_divf_fsrra(v1dv2, v2dv2);
+
+    return shz_vec2_sub(v1, shz_vec2_scale(v2, mag));
+}
+
 SHZ_FORCE_INLINE shz_vec3_t shz_vec3_reject(shz_vec3_t v1, shz_vec3_t v2) SHZ_NOEXCEPT {
-    float v1dv2 = shz_vec3_dot(v1, v2);
-    float v2dv2 = shz_vec3_magnitude_sqr(v2);
-    float   mag = shz_divf_fsrra(v1dv2, v2dv2);
+    float mag = shz_divf_fsrra(shz_vec3_dot(v1, v2), shz_vec3_magnitude_sqr(v2));
 
     return shz_vec3_sub(v1, shz_vec3_scale(v2, mag));
+}
+
+SHZ_FORCE_INLINE shz_vec3_t shz_vec3_reject_safe(shz_vec3_t v1, shz_vec3_t v2) SHZ_NOEXCEPT {
+    float v1dv2 = shz_vec3_dot(v1, v2);
+    float v2dv2 = shz_vec3_magnitude_sqr(v2);
+
+    if(SHZ_UNLIKELY(v2dv2 == 0.0f))
+        return v1;
+
+    float mag = shz_divf_fsrra(v1dv2, v2dv2);
+
+    return shz_vec3_sub(v1, shz_vec3_scale(v2, mag));
+}
+
+SHZ_FORCE_INLINE shz_vec4_t shz_vec4_reject(shz_vec4_t v1, shz_vec4_t v2) SHZ_NOEXCEPT {
+    float mag = shz_divf_fsrra(shz_vec4_dot(v1, v2), shz_vec4_magnitude_sqr(v2));
+
+    return shz_vec4_sub(v1, shz_vec4_scale(v2, mag));
+}
+
+SHZ_FORCE_INLINE shz_vec4_t shz_vec4_reject_safe(shz_vec4_t v1, shz_vec4_t v2) SHZ_NOEXCEPT {
+    float v1dv2 = shz_vec4_dot(v1, v2);
+    float v2dv2 = shz_vec4_magnitude_sqr(v2);
+
+    if(SHZ_UNLIKELY(v2dv2 == 0.0f))
+        return v1;
+
+    float mag = shz_divf_fsrra(v1dv2, v2dv2);
+
+    return shz_vec4_sub(v1, shz_vec4_scale(v2, mag));
 }
 
 SHZ_INLINE void shz_vec3_orthonormalize(shz_vec3_t   in1, shz_vec3_t   in2,
@@ -945,21 +1183,112 @@ SHZ_INLINE shz_vec4_t shz_vec4_inv_sqrtf(shz_vec4_t vec) SHZ_NOEXCEPT {
 #endif
 }
 
-SHZ_INLINE shz_vec2_t shz_vec2_sqrtf(shz_vec2_t vec) SHZ_NOEXCEPT {
-    return shz_vec2_init(shz_sqrtf(vec.x), shz_sqrtf(vec.y));
+SHZ_FORCE_INLINE shz_vec2_t shz_vec2_sqrtf(shz_vec2_t vec) SHZ_NOEXCEPT {
+    float x = shz_sqrtf(vec.x);
+    SHZ_INSTR_BARRIER();
+    float y = shz_sqrtf_fsrra_safe(vec.y);
+
+    return shz_vec2_init(x, y);
 }
 
-SHZ_INLINE shz_vec3_t shz_vec3_sqrtf(shz_vec3_t vec) SHZ_NOEXCEPT {
-    return shz_vec2_vec3(shz_vec2_sqrtf(vec.xy), shz_sqrtf(vec.z));
+SHZ_FORCE_INLINE shz_vec3_t shz_vec3_sqrtf(shz_vec3_t vec) SHZ_NOEXCEPT {
+    shz_vec3_t result;
+
+    result.xy = shz_vec2_sqrtf(vec.xy);
+    SHZ_INSTR_BARRIER();
+    result.z = shz_sqrtf(vec.z);
+
+    return result;
 }
 
-SHZ_INLINE shz_vec4_t shz_vec4_sqrtf(shz_vec4_t vec) SHZ_NOEXCEPT {
+SHZ_FORCE_INLINE shz_vec4_t shz_vec4_sqrtf(shz_vec4_t vec) SHZ_NOEXCEPT {
 #if SHZ_BACKEND == SHZ_SPU
     return shz_vec4_mul(vec, shz_vec4_inv_sqrtf(vec));
 #else
-    return shz_vec3_vec4(shz_vec3_sqrtf(vec.xyz), shz_sqrtf(vec.w));
+    shz_vec4_t result;
+
+    result.xy = shz_vec2_sqrtf(vec.xy);
+    SHZ_INSTR_BARRIER();
+    result.z = shz_sqrtf(vec.z);
+    SHZ_INSTR_BARRIER();
+    result.w = shz_sqrtf_fsrra_safe(vec.w);
+
+    return result;
 #endif
 }
 
+SHZ_FORCE_INLINE shz_vec2_t shz_vec2_sqrtf_fsrra(shz_vec2_t vec) SHZ_NOEXCEPT {
+    float x = shz_sqrtf(vec.x);
+    SHZ_INSTR_BARRIER();
+    float y = shz_sqrtf_fsrra(vec.y);
+
+    return shz_vec2_init(x, y);
+}
+
+SHZ_FORCE_INLINE shz_vec3_t shz_vec3_sqrtf_fsrra(shz_vec3_t vec) SHZ_NOEXCEPT {
+    shz_vec3_t result;
+
+    result.xy = shz_vec2_sqrtf_fsrra(vec.xy);
+    SHZ_INSTR_BARRIER();
+    result.z = shz_sqrtf_fsrra(vec.z);
+
+    return result;
+}
+
+SHZ_FORCE_INLINE shz_vec4_t shz_vec4_sqrtf_fsrra(shz_vec4_t vec) SHZ_NOEXCEPT {
+#if SHZ_BACKEND == SHZ_SPU
+    return shz_vec4_mul(vec, shz_vec4_inv_sqrtf(vec));
+#else
+    shz_vec4_t result;
+
+    result.xy = shz_vec2_sqrtf_fsrra(vec.xy);
+    SHZ_INSTR_BARRIER();
+    result.z = shz_sqrtf(vec.z);
+    SHZ_INSTR_BARRIER();
+    result.w = shz_sqrtf_fsrra(vec.w);
+
+    return result;
+#endif
+}
+
+SHZ_INLINE shz_vec2_t shz_vec2_bisector(shz_vec2_t a, shz_vec2_t b) SHZ_NOEXCEPT {
+    float aa = shz_vec2_magnitude_sqr(a);
+    float bb = shz_vec2_magnitude_sqr(b);
+
+    float b_scale = aa * shz_inv_sqrtf_fsrra(aa * bb);
+
+    return shz_vec2_add(a, shz_vec2_scale(b, b_scale));
+}
+
+SHZ_FORCE_INLINE shz_vec2_t shz_vec2_half_angle(shz_vec2_t a, shz_vec2_t b) SHZ_NOEXCEPT {
+    return shz_vec2_normalize(shz_vec2_bisector(a, b));
+}
+
+SHZ_INLINE shz_vec3_t shz_vec3_bisector(shz_vec3_t a, shz_vec3_t b) SHZ_NOEXCEPT {
+    float aa = shz_vec3_magnitude_sqr(a);
+    float bb = shz_vec3_magnitude_sqr(b);
+
+    float b_scale = aa * shz_inv_sqrtf_fsrra(aa * bb);
+
+    return shz_vec3_add(a, shz_vec3_scale(b, b_scale));
+}
+
+SHZ_FORCE_INLINE shz_vec3_t shz_vec3_half_angle(shz_vec3_t a, shz_vec3_t b) SHZ_NOEXCEPT {
+    return shz_vec3_normalize(shz_vec3_bisector(a, b));
+}
+
+SHZ_INLINE shz_vec4_t shz_vec4_bisector(shz_vec4_t a, shz_vec4_t b) SHZ_NOEXCEPT {
+    float aa = shz_vec4_magnitude_sqr(a);
+    float bb = shz_vec4_magnitude_sqr(b);
+
+    float b_scale = aa * shz_inv_sqrtf_fsrra(aa * bb);
+
+    return shz_vec4_add(a, shz_vec4_scale(b, b_scale));
+}
+
+SHZ_FORCE_INLINE shz_vec4_t shz_vec4_half_angle(shz_vec4_t a, shz_vec4_t b) SHZ_NOEXCEPT {
+    return shz_vec4_normalize(shz_vec4_bisector(a, b));
+}
+
  //! \endcond
- 
+

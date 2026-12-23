@@ -19,7 +19,9 @@
  *             KOS-ports build or add SH4ZAM as a git submodule. See AGENTS.md.
  */
 #include <assert.h>
+#include <float.h>
 #include <math.h>
+#include <string.h>
 
 #if SHZ_BACKEND == SHZ_SH4
 #   include "sh4/shz_scalar_sh4.inl.h"
@@ -27,20 +29,14 @@
 #   include "sw/shz_scalar_sw.inl.h"
 #endif
 
+// Plain comparisons, not __builtin_fminf() and __builtin_fmaxf(): without -ffinite-math-only
+// GCC makes each of those a call to libm. Both return b where either argument is a NaN.
 SHZ_FORCE_INLINE float shz_fminf(float a, float b) SHZ_NOEXCEPT {
-#ifdef SHZ_GNUC
-    return __builtin_fminf(a, b);
-#else
-    return fminf(a, b);
-#endif
+    return (a < b)? a : b;
 }
 
 SHZ_FORCE_INLINE float shz_fmaxf(float a, float b) SHZ_NOEXCEPT {
-#ifdef SHZ_GNUC
-    return __builtin_fmaxf(a, b);
-#else
-    return fmaxf(a, b);
-#endif
+    return (a > b)? a : b;
 }
 
 SHZ_FORCE_INLINE bool shz_equalf(float a, float b) SHZ_NOEXCEPT {
@@ -114,6 +110,9 @@ SHZ_FORCE_INLINE float shz_truncf(float x) SHZ_NOEXCEPT {
     if(__builtin_constant_p(x))
         return __builtin_truncf(x);
 #endif
+    if(shz_fabsf(x) >= 8388608.0f)
+        return x;
+
     return (float)(int32_t)x;
 }
 
@@ -126,17 +125,39 @@ SHZ_FORCE_INLINE float shz_hypotf(float x, float y) SHZ_NOEXCEPT {
     if(__builtin_constant_p(x) && __builtin_constant_p(y))
         return __builtin_hypotf(x, y);
 #endif
+    if(SHZ_UNLIKELY(shz_fmaxf(shz_fabsf(x), shz_fabsf(y)) > 0x1p62f)) {
+        volatile float scaled_x = x * 0x1p-66f;
+        volatile float scaled_y = y * 0x1p-66f;
+        volatile float root;
+
+        x    = scaled_x;
+        y    = scaled_y;
+        root = shz_sqrtf((x * x) + (y * y));
+
+        return root * 0x1p66f;
+    }
+
     return shz_sqrtf((x * x) + (y * y));
 }
 
 // https://www.musicdsp.org/en/latest/Other/206-fast-cube-root-square-root-and-reciprocal-for-x86-sse-cpus.html#id2
 // cuberoot_sse_16bits( float x ) -> fast_cbrt_2step(float x)
 SHZ_FORCE_INLINE float shz_cbrt_newton1(float x, float z) SHZ_NOEXCEPT {
-    float z2 = z * z;
-    float z3 = z2 * z;
-    float num = z3 - x;
-    float rden = shz_inv_sqrtf_fsrra(3.0f * z2);
-    return z - (num * rden * rden);
+    float r = shz_inv_sqrtf_fsrra(3.0f * z * z);
+
+    return ((2.0f / 3.0f) * z) + (x * r * r);
+}
+
+SHZ_FORCE_INLINE float shz_cbrt_newton2(float x) SHZ_NOEXCEPT {
+#if SHZ_BACKEND == SHZ_SH4
+    float z = shz_cbrt_magic_sh4(x);
+#else
+    float z = shz_cbrt_magic_sw(x);
+#endif
+    z = shz_cbrt_newton1(x, z);
+    z = shz_cbrt_newton1(x, z);
+
+    return z;
 }
 
 SHZ_FORCE_INLINE float shz_cbrtf(float x) SHZ_NOEXCEPT {
@@ -144,19 +165,77 @@ SHZ_FORCE_INLINE float shz_cbrtf(float x) SHZ_NOEXCEPT {
     if(__builtin_constant_p(x))
         return __builtin_cbrtf(x);
 #endif
-    if(x == 0.0f)
+    if(SHZ_UNLIKELY(x == 0.0f))
         return 0.0f;
 
-#if SHZ_BACKEND == SHZ_SH4
-    float z = shz_cbrt_magic_sh4(x);
-#else
-    float z = shz_cbrt_magic_sw(x);
-#endif
+    return shz_cbrt_newton2(x);
+}
 
-    z = shz_cbrt_newton1(x, z);
-    z = shz_cbrt_newton1(x, z);
+SHZ_COLD
+SHZ_FORCE_INLINE float shz_fmodf_reduce_slow(float num, float denom) SHZ_NOEXCEPT {
+    uint32_t u;
 
-    return z;
+    float    step, step_hi, step_lo;
+    float    scale  = 1.0f;
+    unsigned chunks = 0;
+
+    if(num >= 0x1p127f) {
+        num   *= 0.5f;
+        denom *= 0.5f;
+        scale  = 2.0f;
+    }
+
+    memcpy(&u, &denom, 4);
+    u &= 0xfffff000u;
+
+    step    = denom;
+    memcpy(&step_hi, &u, 4);
+    step_lo = denom - step_hi;
+
+    while(step <= num * (1.0f / 16777216.0f) && chunks < 24) {
+        step    *= 16777216.0f;
+        step_hi *= 16777216.0f;
+        step_lo *= 16777216.0f;
+        chunks  += 2;
+    }
+
+    if(step <= num * (1.0f / 4096.0f)) {
+        step    *= 4096.0f;
+        step_hi *= 4096.0f;
+        step_lo *= 4096.0f;
+        ++chunks;
+    }
+
+    for(;;) {
+        const float    quot = (float)(int32_t)(num / step + 0.00390625f);
+        volatile float part = num - quot * step_hi;
+
+        num = part - quot * step_lo;
+
+        if(num < 0.0f)
+            num += step;
+
+        if(!chunks--)
+            return num * scale;
+
+        step    *= 1.0f / 4096.0f;
+        step_hi *= 1.0f / 4096.0f;
+        step_lo *= 1.0f / 4096.0f;
+    }
+}
+
+SHZ_FORCE_INLINE float shz_fmodf_reduce(float num, float denom) SHZ_NOEXCEPT {
+    if(SHZ_UNLIKELY(num * (1.0f / 4096.0f) >= denom))
+        return shz_fmodf_reduce_slow(num, denom);
+
+    num -= (float)(int32_t)shz_divf_fsrra(num, denom) * denom;
+
+    if(num < 0.0f)
+        num += denom;
+    else if(num >= denom)
+        num -= denom;
+
+    return num;
 }
 
 SHZ_FORCE_INLINE float shz_remainderf(float num, float denom) SHZ_NOEXCEPT {
@@ -164,7 +243,16 @@ SHZ_FORCE_INLINE float shz_remainderf(float num, float denom) SHZ_NOEXCEPT {
     if(__builtin_constant_p(num) && __builtin_constant_p(denom))
         return __builtin_remainderf(num, denom);
 #endif
-    return num - shz_roundf(shz_divf_fsrra(num, denom)) * shz_fabsf(denom);
+
+    const float abs_num   = shz_fabsf(num);
+    const float abs_denom = shz_fabsf(denom);
+    const float half      = abs_denom * 0.5f;
+    float       result    = shz_fmodf_reduce(abs_num, abs_denom);
+
+    if(result > half || (result == half && shz_fmodf_reduce(abs_num * 0.5f, abs_denom) >= half))
+        result -= abs_denom;
+
+    return (num < 0.0f)? -result : result;
 }
 
 SHZ_FORCE_INLINE float shz_fmodf(float num, float denom) SHZ_NOEXCEPT {
@@ -172,18 +260,12 @@ SHZ_FORCE_INLINE float shz_fmodf(float num, float denom) SHZ_NOEXCEPT {
     if(__builtin_constant_p(num) && __builtin_constant_p(denom))
         return __builtin_fmodf(num, denom);
 #endif
-    const float abs_denom = shz_fabsf(denom);
-    float       result    = num - shz_truncf(shz_divf_fsrra(num, denom)) * abs_denom;
+    const float result = shz_fmodf_reduce(shz_fabsf(num), shz_fabsf(denom));
 
-    if(result >= abs_denom)
-        result -= abs_denom;
-    else if(result <= -abs_denom)
-        result += abs_denom;
-
-    return result;
+    return (num < 0.0f)? -result : result;
 }
 
-SHZ_FORCE_INLINE float shz_remquof(float num, float denom, float* quot) SHZ_NOEXCEPT {
+SHZ_FORCE_INLINE float shz_fremquof(float num, float denom, float* quot) SHZ_NOEXCEPT {
 #ifdef SHZ_GNUC
     if(__builtin_constant_p(num) && __builtin_constant_p(denom)) {
         int int_quot;
@@ -194,9 +276,24 @@ SHZ_FORCE_INLINE float shz_remquof(float num, float denom, float* quot) SHZ_NOEX
         return remainder;
     }
 #endif
-    *quot = shz_roundf(shz_divf(num, denom));
+    const float remainder = shz_remainderf(num, denom);
 
-    return num - *quot * denom;
+    *quot = shz_roundf((num - remainder) / denom);
+
+    return remainder;
+}
+
+SHZ_FORCE_INLINE float shz_remquof(float num, float denom, int* quot) SHZ_NOEXCEPT {
+#ifdef SHZ_GNUC
+    if(__builtin_constant_p(num) && __builtin_constant_p(denom))
+        return __builtin_remquof(num, denom, quot);
+#endif
+
+#if SHZ_BACKEND == SHZ_SH4
+    return shz_remquof_sh4(num, denom, quot);
+#else
+    return shz_remquof_sw(num, denom, quot);
+#endif
 }
 
 SHZ_FORCE_INLINE float shz_clampf(float value, float min, float max) SHZ_NOEXCEPT {
@@ -204,16 +301,12 @@ SHZ_FORCE_INLINE float shz_clampf(float value, float min, float max) SHZ_NOEXCEP
 }
 
 SHZ_FORCE_INLINE float shz_normalizef(float current, float from, float to) SHZ_NOEXCEPT {
-    float t;
+    const float t = to - from;
+    float       q = (current - from) / t;
 
-    if((t = (to - from)) <= 0.0f) {
-        if(t == 0.0f)
-            return 1.0f;
-        else
-            return -shz_divf_fsrra(current - from, t);
-    }
+    SHZ_FLOAT_BARRIER(q);
 
-    return shz_divf_fsrra(current - from, t);
+    return SHZ_UNLIKELY(t == 0.0f)? 1.0f : q;
 }
 
 SHZ_FORCE_INLINE float shz_normalizef_fsrra(float current, float from, float to) SHZ_NOEXCEPT {
@@ -229,15 +322,26 @@ SHZ_FORCE_INLINE float shz_remapf_fsrra(float value, float inputStart, float inp
 }
 
 SHZ_FORCE_INLINE float shz_wrapf(float value, float min, float max) SHZ_NOEXCEPT {
-    float diff = max - min;
+    const float diff     = max - min;
+    const float offset   = value - min;
+    const float abs_diff = shz_fabsf(diff);
+    float       result   = shz_fmodf_reduce(shz_fabsf(offset), abs_diff);
 
-    return value - (diff * shz_floorf(shz_divf(value - min, diff)));
+    if((offset < 0.0f) != (diff < 0.0f) && result != 0.0f)
+        result = abs_diff - result;
+
+    return (diff < 0.0f)? min - result : min + result;
 }
 
 SHZ_FORCE_INLINE float shz_wrapf_fsrra(float value, float min, float max) SHZ_NOEXCEPT {
-    float diff = max - min;
+    const float diff   = max - min;
+    const float offset = value - min;
+    float       result = shz_fmodf_reduce(shz_fabsf(offset), diff);
 
-    return value - (diff * shz_floorf(shz_divf_fsrra(value - min, diff)));
+    if(offset < 0.0f && result != 0.0f)
+        result = diff - result;
+
+    return min + result;
 }
 
 /* Only here in case we ever find a platform where the compiler is so dumb
@@ -251,10 +355,20 @@ SHZ_FORCE_INLINE float shz_fabsf(float x) SHZ_NOEXCEPT {
 #endif
 }
 
-/* Compiler is smart enough to do the right thing regardless of flags for SH4.
-   Smarter than even using the builtin (seriously). */
 SHZ_FORCE_INLINE float shz_fmaf(float a, float b, float c) SHZ_NOEXCEPT {
+#if SHZ_BACKEND == SHZ_SH4
+    return shz_fmaf_sh4(a, b, c);
+#else
     return a * b + c;
+#endif
+}
+
+SHZ_FORCE_INLINE float shz_opaquef(float value) SHZ_NOEXCEPT {
+#if SHZ_BACKEND == SHZ_SH4
+    return shz_opaquef_sh4(value);
+#else
+    return value;
+#endif
 }
 
 SHZ_FORCE_INLINE float shz_lerpf(float a, float b, float t) SHZ_NOEXCEPT {
@@ -280,19 +394,22 @@ SHZ_FORCE_INLINE float shz_barycentric_lerpf(float a, float b, float c, float u,
 
 SHZ_FORCE_INLINE bool shz_quadratic_roots(float a, float b, float c,
                                           float* root1, float* root2) SHZ_NOEXCEPT {
-    const float discriminant = (b * b) - (4.0f * a * c);
+    const float two_a = 2.0f * a;
+    const float two_c = 2.0f * c;
+    const float discriminant = (b * b) - (two_a * two_c);
 
     // One real root
     if(discriminant == 0.0f) {
-        *root1 = *root2 = shz_divf(-b, 2.0f * a);
+        *root1 = *root2 = shz_divf(-b, two_a);
         return true;
 
     // Two real roots
     } else if(discriminant > 0.0f) {
-        const float denom = shz_invf(2.0f * a);
+        const float denom = shz_invf(two_a);
+        const float root = shz_sqrtf_fsrra(discriminant);
 
-        *root1 = (-b + shz_sqrtf_fsrra(discriminant)) * denom;
-        *root2 = (-b - shz_sqrtf_fsrra(discriminant)) * denom;
+        *root1 = (-b + root) * denom;
+        *root2 = (-b - root) * denom;
         return true;
 
     // Two imaginary roots
@@ -305,7 +422,7 @@ SHZ_FORCE_INLINE bool shz_quadratic_roots(float a, float b, float c,
 SHZ_FORCE_INLINE float shz_inv_sqrtf_fsrra(float x) SHZ_NOEXCEPT {
 #ifdef SHZ_GNUC
     if(__builtin_constant_p(x))
-        return 1.0f / __builtin_sqrtf(__builtin_fabsf(x));
+        return 1.0f / __builtin_sqrtf(x);
 #endif
 
 #if SHZ_BACKEND == SHZ_SH4
@@ -318,13 +435,21 @@ SHZ_FORCE_INLINE float shz_inv_sqrtf_fsrra(float x) SHZ_NOEXCEPT {
 SHZ_FORCE_INLINE float shz_inv_sqrtf(float x) SHZ_NOEXCEPT {
 #ifdef SHZ_GNUC
     if(__builtin_constant_p(x))
-        return (x == 0.0f)? 0.0f : 1.0f / __builtin_sqrtf(__builtin_fabsf(x));
+        return (x == 0.0f)? 0.0f : 1.0f / __builtin_sqrtf(x);
 #endif
-    return (x == 0.0f)? 0.0f : shz_inv_sqrtf_fsrra(x);
+    const float r = shz_inv_sqrtf_fsrra(x);
+
+    return SHZ_UNLIKELY(x == 0.0f)? shz_opaquef(0.0f) : r;
 }
 
 SHZ_FORCE_INLINE float shz_sqrtf_fsrra(float x) SHZ_NOEXCEPT {
     return shz_inv_sqrtf_fsrra(x) * x;
+}
+
+SHZ_FORCE_INLINE float shz_sqrtf_fsrra_safe(float x) SHZ_NOEXCEPT {
+    const float r = shz_sqrtf_fsrra(x);
+
+    return SHZ_UNLIKELY(x == 0.0f)? shz_opaquef(0.0f) : r;
 }
 
 SHZ_FORCE_INLINE float shz_sqrtf(float x) SHZ_NOEXCEPT {
@@ -332,7 +457,12 @@ SHZ_FORCE_INLINE float shz_sqrtf(float x) SHZ_NOEXCEPT {
     if(__builtin_constant_p(x))
         return __builtin_sqrtf(x);
 #endif
-    return (x == 0.0f)? 0.0f : shz_sqrtf_fsrra(x);
+
+#if SHZ_BACKEND == SHZ_SH4
+    return shz_sqrtf_sh4(x);
+#else
+    return sqrtf(x);
+#endif
 }
 
 SHZ_FORCE_INLINE float shz_invf_fsrra(float x) SHZ_NOEXCEPT {
@@ -415,6 +545,15 @@ SHZ_FORCE_INLINE float shz_dot8f(float x1, float y1, float z1, float w1,
 #endif
 }
 
+SHZ_FORCE_INLINE float shz_fipr(float x1, float y1, float z1, float w1,
+                                float x2, float y2, float z2, float w2) SHZ_NOEXCEPT {
+#if SHZ_BACKEND == SHZ_SH4
+    return shz_fipr_sh4(x1, y1, z1, w1, x2, y2, z2, w2);
+#else
+    return shz_fipr_sw(x1, y1, z1, w1, x2, y2, z2, w2);
+#endif
+}
+
 SHZ_FORCE_INLINE float shz_mag_sqr4f(float x, float y, float z, float w) SHZ_NOEXCEPT {
 #ifdef SHZ_GNUC
     if(__builtin_constant_p(x) && __builtin_constant_p(y) && __builtin_constant_p(z) && __builtin_constant_p(w))
@@ -433,14 +572,31 @@ SHZ_FORCE_INLINE float shz_log2f(float x) SHZ_NOEXCEPT {
     if(__builtin_constant_p(x))
         return __builtin_log2f(x);
 #endif
-    const union {
-        float    f;
-        uint32_t i;
-    } vx = { x };
+    const float c1 = 2.88539004f;
+    const float c2 = 0.961798847f;
+    const float c3 = 0.576714635f;
+    const float c4 = 0.431730807f;
 
-    const float y = (float)(int32_t)vx.i * 1.1920928955078125e-7f;
+    uint32_t u;
+    float    m;
 
-    return y - 126.94269504f;
+    memcpy(&u, &x, 4);
+
+    const uint32_t tmp = u - 0x3f3504f3u;
+    const float    k   = (float)((int32_t)tmp >> 23);
+    const uint32_t mu  = u - (tmp & 0xff800000u);
+
+    memcpy(&m, &mu, 4);
+
+    const float t = m - 1.0f;
+    const float s = shz_divf_fsrra(t, m + 1.0f);
+    const float z = s * s;
+
+    float p = shz_fmaf(z, c4, c3);
+    p = shz_fmaf(z, p, c2);
+    p = shz_fmaf(z, p, c1);
+
+    return shz_fmaf(s, p, k);
 }
 
 SHZ_FORCE_INLINE float shz_log10f(float x) SHZ_NOEXCEPT {
@@ -448,7 +604,7 @@ SHZ_FORCE_INLINE float shz_log10f(float x) SHZ_NOEXCEPT {
     if(__builtin_constant_p(x))
         return __builtin_log10f(x);
 #endif
-    return shz_log2f(x) * 0.3010299956639812f;
+    return shz_log2f(x) * SHZ_F_LOG10_2;
 }
 
 SHZ_FORCE_INLINE float shz_logf(float x) SHZ_NOEXCEPT {
@@ -456,26 +612,40 @@ SHZ_FORCE_INLINE float shz_logf(float x) SHZ_NOEXCEPT {
     if(__builtin_constant_p(x))
         return __builtin_logf(x);
 #endif
-    return 0.69314718f * shz_log2f(x);
+    return shz_log2f(x) * SHZ_F_LN2;
 }
 
-// https://github.com/appleseedhq/appleseed/blob/master/src/appleseed/foundation/math/fastmath.h
+SHZ_FORCE_INLINE float shz_exp2if_(int biased_exp) SHZ_NOEXCEPT {
+    const uint32_t u = (uint32_t)biased_exp << 23;
+    float          scale;
+
+    memcpy(&scale, &u, 4);
+
+    return scale;
+}
+
 SHZ_FORCE_INLINE float shz_pow2f(float p) SHZ_NOEXCEPT {
 #ifdef SHZ_GNUC
     if(__builtin_constant_p(p))
         return __builtin_powf(2.0f, p);
 #endif
-    // Underflow of exponential is common practice in numerical routines, so handle it here.
-    const float clipp = p < -126.0f ? -126.0f : p;
+    const float c1 = 0.693151295f;
+    const float c2 = 0.240164429f;
+    const float c3 = 0.0558000058f;
+    const float c4 = 0.00901689846f;
+    const float c5 = 0.00186719222f;
 
-    const union {
-        uint32_t i;
-        float    f;
-    } v = {
-        (uint32_t)(int32_t)((1 << 23) * (clipp + 126.94269504f))
-    };
+    const float clipp = shz_clampf(p, -126.0f, 127.999f);
+    const int   i     = (int)(clipp + 127.0f);
+    const float f     = clipp - (float)(i - 127);
 
-    return v.f;
+    float q = shz_fmaf(f, c5, c4);
+    q = shz_fmaf(f, q, c3);
+    q = shz_fmaf(f, q, c2);
+    q = shz_fmaf(f, q, c1);
+    q = shz_fmaf(f, q, 1.0f);
+
+    return q * shz_exp2if_(i);
 }
 
 SHZ_FORCE_INLINE float shz_pow10f(float p) SHZ_NOEXCEPT {
@@ -483,7 +653,29 @@ SHZ_FORCE_INLINE float shz_pow10f(float p) SHZ_NOEXCEPT {
     if(__builtin_constant_p(p))
         return __builtin_powf(10.0f, p);
 #endif
-    return shz_expf(2.302585092994046f * p);
+    const float log10_2_hi = 0.301025391f;
+    const float log10_2_lo = 4.60503907e-06f;
+    const float c1         = 2.30259895f;
+    const float c2         = 2.65025949f;
+    const float c3         = 2.04557943f;
+    const float c4         = 1.09778965f;
+    const float c5         = 0.755728483f;
+
+    const float clipp = shz_clampf(p, -37.92f, 38.53f);
+    const int   i     = (int)shz_fmaf(clipp, SHZ_F_LOG2_10, 127.0f);
+    const float n     = (float)(127 - i);
+
+    float r = shz_fmaf(n, log10_2_hi, clipp);
+    SHZ_FLOAT_BARRIER(r);
+    r = shz_fmaf(n, log10_2_lo, r);
+
+    float q = shz_fmaf(r, c5, c4);
+    q = shz_fmaf(r, q, c3);
+    q = shz_fmaf(r, q, c2);
+    q = shz_fmaf(r, q, c1);
+    q = shz_fmaf(r, q, 1.0f);
+
+    return q * shz_exp2if_(i);
 }
 
 SHZ_FORCE_INLINE float shz_powf(float x, float p) SHZ_NOEXCEPT {
@@ -512,19 +704,122 @@ SHZ_FORCE_INLINE float shz_expf(float p) SHZ_NOEXCEPT {
     if(__builtin_constant_p(p))
         return __builtin_expf(p);
 #endif
-    return shz_pow2f(1.442695040f * p);
+    const float ln2_hi = 0.693145752f;
+    const float ln2_lo = 1.42860677e-06f;
+    const float c1     = 1.00000596f;
+    const float c2     = 0.499870449f;
+    const float c3     = 0.167556942f;
+    const float c4     = 0.0390585363f;
+    const float c5     = 0.011672168f;
+
+    const float clipp = shz_clampf(p, -87.33f, 88.72f);
+    const int   i     = (int)shz_fmaf(clipp, SHZ_F_LOG2E, 127.0f);
+    const float n     = (float)(127 - i);
+
+    float r = shz_fmaf(n, ln2_hi, clipp);
+    SHZ_FLOAT_BARRIER(r);
+    r = shz_fmaf(n, ln2_lo, r);
+
+    float q = shz_fmaf(r, c5, c4);
+    q = shz_fmaf(r, q, c3);
+    q = shz_fmaf(r, q, c2);
+    q = shz_fmaf(r, q, c1);
+    q = shz_fmaf(r, q, 1.0f);
+
+    return q * shz_exp2if_(i);
+}
+
+SHZ_FORCE_INLINE float shz_expm1f(float x) SHZ_NOEXCEPT {
+#ifdef SHZ_GNUC
+    if(__builtin_constant_p(x))
+        return __builtin_expm1f(x);
+#endif
+    if(shz_fabsf(x) < 0.1f) {
+        const float x2 = x * x;
+        const float p = shz_fmaf(x, shz_fmaf(x, 0.041666668f, 0.16666667f), 0.5f);
+        return shz_fmaf(x2, p, x);
+    }
+
+    return shz_expf(x) - 1.0f;
+}
+
+SHZ_FORCE_INLINE float shz_log1pf(float x) SHZ_NOEXCEPT {
+#ifdef SHZ_GNUC
+    if(__builtin_constant_p(x))
+        return __builtin_log1pf(x);
+#endif
+    float u = 1.0f + x;
+
+    if(u == 1.0f)
+        return x; // x is so small that 1 + x == 1, so ln(1 + x) == x
+
+    // Corrects for the exact bits lost during 1.0f + x
+    return shz_logf(u) * shz_divf(x, u - 1.0f);
+}
+
+SHZ_FORCE_INLINE float shz_logbf(float x) SHZ_NOEXCEPT {
+#ifdef SHZ_GNUC
+    if(__builtin_constant_p(x))
+        return __builtin_logbf(x);
+#endif
+    uint32_t u;
+
+    memcpy(&u, &x, 4);
+
+    return (float)((int32_t)((u >> 23) & 0xff) - 127);
+}
+
+SHZ_FORCE_INLINE float shz_ldexpf(float x, float exp) SHZ_NOEXCEPT {
+    return x * shz_exp2if_((int)shz_clampf(exp, -126.0f, 127.0f) + 127);
+}
+
+SHZ_FORCE_INLINE float shz_scalbnf(float x, float exp) SHZ_NOEXCEPT {
+#if FLT_RADIX == 2
+    return shz_ldexpf(x, exp);
+#else
+    return x * shz_powf(FLT_RADIX, exp);
+#endif
+}
+
+SHZ_FORCE_INLINE float shz_erff(float x) SHZ_NOEXCEPT {
+#ifdef SHZ_GNUC
+    if(__builtin_constant_p(x))
+        return __builtin_erff(x);
+#endif
+    const float a1 = 0.0705230784f;
+    const float a2 = 0.0422820123f;
+    const float a3 = 0.0092705272f;
+    const float a4 = 0.0001520143f;
+    const float a5 = 0.0002765672f;
+    const float a6 = 0.0000430638f;
+
+    const float ax = shz_fabsf(x);
+
+    float p = shz_fmaf(ax, a6, a5);
+    p = shz_fmaf(ax, p, a4);
+    p = shz_fmaf(ax, p, a3);
+    p = shz_fmaf(ax, p, a2);
+    p = shz_fmaf(ax, p, a1);
+    p = shz_fmaf(ax, p, 1.0f);
+
+    p *= p;
+    p *= p;
+    p *= p;
+    p *= p;
+    p *= p;
+
+    return shz_copysignf(1.0f - shz_inv_sqrtf_fsrra(p), x);
 }
 
 SHZ_FORCE_INLINE float shz_randf(int* seed) SHZ_NOEXCEPT {
-    union {
-        float    f32;
-        unsigned u32;
-    } res;
+    uint32_t u;
+    float    f;
 
     *seed = 0x00269ec3 + (*seed) * 0x000343fd;
-    res.u32 = ((((unsigned) * seed) >> 9) | 0x3f800000);
+    u = ((((uint32_t) * seed) >> 9) | 0x3f800000);
+    memcpy(&f, &u, 4);
 
-    return res.f32 - 1.0f;
+    return f - 1.0f;
 }
 
 SHZ_FORCE_INLINE float shz_randf_range(int* seed, float min, float max) SHZ_NOEXCEPT {
@@ -536,9 +831,12 @@ SHZ_FORCE_INLINE float shz_fractf(float x) SHZ_NOEXCEPT {
 }
 
 SHZ_FORCE_INLINE float shz_signf(float x) SHZ_NOEXCEPT {
-    if(x > 0.0f) return 1.0f;
-    else if(x < 0.0f) return -1.0f;
-    else return 0.0f;
+    if(x > 0.0f)
+        return 1.0f;
+    else if(x < 0.0f)
+        return -1.0f;
+    else
+        return 0.0f;
 }
 
 SHZ_FORCE_INLINE float shz_saturatef(float x) SHZ_NOEXCEPT {
@@ -550,15 +848,17 @@ SHZ_FORCE_INLINE float shz_stepf(float x, float edge) SHZ_NOEXCEPT {
 }
 
 SHZ_FORCE_INLINE float shz_smoothstepf(float x, float edge0, float edge1) SHZ_NOEXCEPT {
-    if(x >= edge1) return 1.0f;
-    else if(x <= edge0) return 0.0f;
+    if(x >= edge1)
+        return 1.0f;
+    else if(x <= edge0)
+        return 0.0f;
 
-    float diff = edge1 - edge0;
-
+    float diff     = edge1 - edge0;
     float inv_diff = shz_inv_sqrtf_fsrra(diff);
+    float t        = (x - edge0) * inv_diff;
 
-    float t = (x - edge0) * inv_diff;
     t *= inv_diff;
+
     return t * t * shz_fmaf(t, -2.0f, 3.0f);
 }
 
@@ -567,8 +867,58 @@ SHZ_FORCE_INLINE float shz_smoothstepf_safe(float x, float edge0, float edge1) S
         return shz_stepf(x, edge0);
 
     float t = shz_divf((x - edge0), (edge1 - edge0));
-    t = shz_clampf(t, 0.0f, 1.0f);
+          t = shz_clampf(t, 0.0f, 1.0f);
+
     return t * t * shz_fmaf(t, -2.0f, 3.0f);
 }
+
+SHZ_NO_FAST_MATH SHZ_FORCE_INLINE int shz_isnanf(float x) SHZ_NOEXCEPT {
+    return x != x;
+}
+
+SHZ_NO_FAST_MATH SHZ_FORCE_INLINE int shz_isfinitef(float x) SHZ_NOEXCEPT {
+    return (x - x) == 0.0f;
+}
+
+SHZ_NO_FAST_MATH SHZ_FORCE_INLINE int shz_isinff(float x) SHZ_NOEXCEPT {
+    return (x == x) && ((x - x) != 0.0f);
+}
+
+SHZ_NO_FAST_MATH SHZ_FORCE_INLINE int shz_isnormalf(float x) SHZ_NOEXCEPT {
+    return shz_isfinitef(x) && shz_fabsf(x) >= FLT_MIN;
+}
+
+SHZ_NO_FAST_MATH SHZ_FORCE_INLINE int shz_issubnormalf(float x) SHZ_NOEXCEPT {
+    return x != 0.0f && shz_fabsf(x) < FLT_MIN;
+}
+
+SHZ_FORCE_INLINE int shz_iszerof(float x) SHZ_NOEXCEPT {
+    return x == 0.0f;
+}
+
+SHZ_FORCE_INLINE int shz_signbitf(float x) SHZ_NOEXCEPT {
+    uint32_t u;
+
+    memcpy(&u, &x, 4);
+
+    return u >> 31;
+}
+
+SHZ_NO_FAST_MATH SHZ_FORCE_INLINE int shz_fpclassifyf(float x) SHZ_NOEXCEPT {
+    if(SHZ_LIKELY(shz_isnormalf(x)))
+        return FP_NORMAL;
+
+    if(shz_iszerof(x))
+        return FP_ZERO;
+
+    if(shz_isnanf(x))
+        return FP_NAN;
+
+    if(!shz_isfinitef(x))
+        return FP_INFINITE;
+
+    return FP_SUBNORMAL;
+}
+
 
 //! \endcond

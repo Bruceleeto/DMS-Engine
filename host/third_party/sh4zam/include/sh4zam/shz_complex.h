@@ -30,7 +30,7 @@
 
     The complex number API serves as a replacement for C and C++'s <complex.h>,
     offering fast, accelerated approximations for each routine. The API also
-    features shz_fft(), an SH4 optimized fast-fourier transform. 
+    features shz_fft(), an SH4 optimized fast-fourier transform.
 */
 
 /*! \name  Preprocessor
@@ -48,8 +48,13 @@ SHZ_DECLS_BEGIN
 
 //! Represents a floating-point complex number real/imaginary pair.
 typedef struct shz_complex {
-    float real;     //!< The real portion of the complex number.
-    float imag;     //!< The imaginary portion of the complex number.
+    union {
+        float e[2];     //!< <Real, Imaginary> components as an array.
+        struct {
+            float real; //!< The real portion of the complex number.
+            float imag; //!< The imaginary portion of the complex number.
+        };
+    };
 } shz_complex_t;
 
 //! shz_complex_t alias for those who don't like POSIX-style.
@@ -151,7 +156,7 @@ SHZ_INLINE shz_complex_t shz_clog10f(shz_complex_t c) SHZ_NOEXCEPT;
 
 /*! \name  Spherical Trigonometry
     \brief Complex spherical trigonometric functions.
-    @{   
+    @{
 */
 
 //! Calculates and returns the complex sine of \p c.

@@ -27,6 +27,7 @@
 #include "shz_trig.hpp"
 
 #ifdef SHZ_CPP20
+#   include <algorithm>
 #   include <compare>
 #endif
 
@@ -36,7 +37,7 @@ struct vec2;
 struct vec3;
 struct vec4;
 
-/*! Common C++ base structure inherited by all vector types. 
+/*! Common C++ base structure inherited by all vector types.
 
     This struct template serves as the base class for all
     concrete vector types, providing:
@@ -71,13 +72,13 @@ struct vecN: C {
     //! Conversion operator for going from a layout-compatible vector type to a SH4ZAM vector type.
     template<typename T>
     SHZ_FORCE_INLINE static CppType from(const T& raw) noexcept {
-        return *reinterpret_cast<const CppType*>(&raw);
+        return SHZ_CONVERT(CppType, raw);
     }
 
     //! Conversion operator for going from a SH4ZAM vector type to another layout-compatible type.
     template<typename T>
     SHZ_FORCE_INLINE T to() const noexcept {
-        return *reinterpret_cast<const T*>(this);
+        return SHZ_CONVERT(T, *this);
     }
 
     //! Conversion operator for accessing an existing pointer type as though it were a refrence to a SH4ZAM type.
@@ -112,18 +113,21 @@ struct vecN: C {
 #ifdef SHZ_CPP23
     //! Overloaded subscript operator -- allows for indexing vectors like an array.
     SHZ_FORCE_INLINE auto& operator[](this auto&& self, size_t index) noexcept {
-        using Elem = std::conditional_t<std::is_const_v<std::remove_reference_t<decltype(self)>>, const float, float>;
-        return reinterpret_cast<Elem*>(&self.e)[index];
+        return self.vecN::begin()[index];
     }
 
     //! Returns an iterator to the beginning of the vector -- For STL support.
     SHZ_FORCE_INLINE auto begin(this auto&& self) noexcept {
-        return &self[0];
+        // Deduce the element type from the C base since a derived class can hide x or e.
+        using Elem = std::remove_reference_t<decltype((self.C::e[0]))>;
+        // View vec4's SIMD storage as floats while preserving const and volatile.
+        return reinterpret_cast<Elem*>(&self.C::e);
     }
 
     //! Returns an iterator to the end of the vector -- For STL support.
     SHZ_FORCE_INLINE auto end(this auto&& self) noexcept {
-        return &self[Rows];
+        // Use the same base iterator as operator[] even if a derived class hides begin().
+        return self.vecN::begin() + Rows;
     }
 
     //! Overloaded space-ship operator, for generic lexicographical comparison of vectors.
@@ -131,10 +135,14 @@ struct vecN: C {
         return std::lexicographical_compare_three_way(lhs.begin(), lhs.end(), rhs.begin(), rhs.end());
     }
 
-    //! Generic overloaded operator for assigning a generic "this" type to volatile reference to base C type.
+    //! Assigns a C vector to a mutable or volatile vector.
     template<typename T>
-    SHZ_FORCE_INLINE auto&& operator=(this T&& self, volatile CType other) noexcept {
-        const_cast<std::remove_cvref_t<T>&>(self) = CppType(const_cast<CType&>(other));
+        requires (!std::is_const_v<std::remove_reference_t<T>>)
+    SHZ_FORCE_INLINE auto&& operator=(this T&& self, CType other) noexcept {
+        // Copy in storage order. A derived operator[] can reorder the components.
+        auto* dst = self.vecN::begin();
+        for(size_t i = 0; i < Rows; ++i)
+            dst[i] = other.e[i];
         return std::forward<T>(self);
     }
 #endif
@@ -206,6 +214,31 @@ struct vecN: C {
         return shz_vec_inv(*static_cast<const CppType*>(this));
     }
 
+    //! Returns a new vector whose components are the reciprocal values of the given vector, using a fast approximation which requires positive components.
+    SHZ_FORCE_INLINE CppType inv_fsrra() const noexcept {
+        return shz_vec_inv_fsrra(*static_cast<const CppType*>(this));
+    }
+
+    //! Returns a new vector whose components are those of the given vector divided by \p rhs.
+    SHZ_FORCE_INLINE CppType div(const CppType& rhs) const noexcept {
+        return shz_vec_div(*static_cast<const CppType*>(this), rhs);
+    }
+
+    //! Returns a new vector whose components are those of the given vector divided by \p rhs, using a fast approximation which requires \p rhs to have positive components.
+    SHZ_FORCE_INLINE CppType div_fsrra(const CppType& rhs) const noexcept {
+        return shz_vec_div_fsrra(*static_cast<const CppType*>(this), rhs);
+    }
+
+    //! Returns a new vector whose components are those of the given vector divided by the scalar \p denom.
+    SHZ_FORCE_INLINE CppType divf(float denom) const noexcept {
+        return shz_vec_divf(*static_cast<const CppType*>(this), denom);
+    }
+
+    //! Returns a new vector whose components are those of the given vector divided by the scalar \p denom, using a fast approximation which requires \p denom to be positive.
+    SHZ_FORCE_INLINE CppType divf_fsrra(float denom) const noexcept {
+        return shz_vec_divf_fsrra(*static_cast<const CppType*>(this), denom);
+    }
+
     //! Returns the maximum value of every element within the vector.
     SHZ_FORCE_INLINE float max() const noexcept {
         return shz_vec_max(*static_cast<const CppType*>(this));
@@ -269,6 +302,11 @@ struct vecN: C {
     //! Returns a new vector whose components are the square root of the given vector.
     SHZ_FORCE_INLINE CppType sqrtf() const noexcept {
         return shz_vec_sqrtf(*static_cast<const CppType*>(this));
+    }
+
+    //! Returns a new vector whose components are the fast approximate square root of the given vector.
+    SHZ_FORCE_INLINE CppType sqrtf_fsrra() const noexcept {
+        return shz_vec_sqrtf_fsrra(*static_cast<const CppType*>(this));
     }
 
     //! Returns the dot product of the given vector and another.
@@ -387,6 +425,26 @@ struct vecN: C {
         return shz_vec_project_safe(*static_cast<const CppType*>(this), onto);
     }
 
+    //! Returns the vector created from rejecting the given vector onto another, the component orthogonal to it.
+    SHZ_FORCE_INLINE CppType reject(const CppType& onto) const noexcept {
+        return shz_vec_reject(*static_cast<const CppType*>(this), onto);
+    }
+
+    //! Returns the vector created from rejecting the given vector onto another, safely protecting against division-by-zero.
+    SHZ_FORCE_INLINE CppType reject_safe(const CppType& onto) const noexcept {
+        return shz_vec_reject_safe(*static_cast<const CppType*>(this), onto);
+    }
+
+    //! Returns the non-normalized vector pointing down the middle of the angle formed by this vector and another.
+    SHZ_FORCE_INLINE CppType bisector(const CppType& other) const noexcept {
+        return shz_vec_bisector(*static_cast<const CppType*>(this), other);
+    }
+
+    //! Returns the unit vector pointing halfway between this vector and another.
+    SHZ_FORCE_INLINE CppType half_angle(const CppType& other) const noexcept {
+        return shz_vec_half_angle(*static_cast<const CppType*>(this), other);
+    }
+
     //! Returns the angle between the given vector and another, in radians.
     SHZ_FORCE_INLINE float angle_between(const CppType& other) const noexcept {
         return shz_vec_angle_between(*static_cast<const CppType*>(this), other);
@@ -437,7 +495,7 @@ SHZ_FORCE_INLINE CRTP operator*(float lhs, const vecN<CRTP, C, R>& rhs) noexcept
 //! Overloaded division operator for component-wise dividing each element of the given vector by the given scalar.
 template<typename CRTP, typename C, size_t R>
 SHZ_FORCE_INLINE CRTP operator/(const vecN<CRTP, C, R>& lhs, float rhs) noexcept {
-    return shz_vec_scale(lhs, shz::invf(rhs));
+    return shz_vec_divf(lhs, rhs);
 }
 
 //! Reverse overloaded division operator for component-wise dividing a vector whose elements have all been initialized to the scalar by the given vector.
@@ -492,10 +550,35 @@ struct vec2: vecN<vec2, shz_vec2_t, 2> {
         return shz_vec2_cross(*this, other);
     }
 
+    //! C++ wrapper for shz_vec2_perp().
+    SHZ_FORCE_INLINE vec2 perp() const noexcept {
+        return shz_vec2_perp(*this);
+    }
+
+    //! C++ wrapper for shz_vec2_perp_neg().
+    SHZ_FORCE_INLINE vec2 perp_neg() const noexcept {
+        return shz_vec2_perp_neg(*this);
+    }
+
+/*! \name  Rotations
+    \brief Routines for rotating a given vector.
+
+    \warning
+    These should only be used for one-off rotations, as it's much faster to apply the
+    same rotation against a batch of multiple vectors by going through the XMTRX API.
+
+    @{
+*/
     //! C++ wrapper for shz_vec2_rotate().
     SHZ_FORCE_INLINE vec2 rotate(float radians) const noexcept {
         return shz_vec2_rotate(*this, radians);
     }
+
+    //! C++ wrapper for shz_vec2_rotate_u16().
+    SHZ_FORCE_INLINE vec2 rotate(uint16_t radians16) const noexcept {
+        return shz_vec2_rotate_u16(*this, radians16);
+    }
+//! @}
 };
 
 //! C++ alias for vec2 for those who like POSIX-style.
@@ -561,6 +644,11 @@ struct vec3: vecN<vec3, shz_vec3_t, 3> {
         return shz_vec3_rotate_x(*this, angle);
     }
 
+    //! C++ wrapper for shz_vec3_rotate_x_u16().
+    SHZ_FORCE_INLINE vec3 rotate_x(uint16_t radians16) const noexcept {
+        return shz_vec3_rotate_x_u16(*this, radians16);
+    }
+
     /*! Rotates a 3D vector about the Y axis by the given number of radians.
 
         \sa shz::xmtrx::rotate_y()
@@ -569,12 +657,179 @@ struct vec3: vecN<vec3, shz_vec3_t, 3> {
         return shz_vec3_rotate_y(*this, angle);
     }
 
+    //! C++ wrapper for shz_vec3_rotate_y_u16().
+    SHZ_FORCE_INLINE vec3 rotate_y(uint16_t radians16) const noexcept {
+        return shz_vec3_rotate_y_u16(*this, radians16);
+    }
+
     /*! Rotates a 3D vector about the Z axis by the given number of radians.
 
         \sa shz::xmtrx::rotate_z()
     */
     SHZ_FORCE_INLINE vec3 rotate_z(float angle) const noexcept {
         return shz_vec3_rotate_z(*this, angle);
+    }
+
+    //! C++ wrapper for shz_vec3_rotate_z_u16().
+    SHZ_FORCE_INLINE vec3 rotate_z(uint16_t radians16) const noexcept {
+        return shz_vec3_rotate_z_u16(*this, radians16);
+    }
+
+    /*! Rotates a 3D vector by a X-Y-Z rotation, with the corresponding angles given in radians.
+
+        \sa shz::xmtrx::init_rotation_xyz()
+    */
+    SHZ_FORCE_INLINE vec3 rotate_xyz(float x, float y, float z) const noexcept {
+        return shz_vec3_rotate_xyz(*this, x, y, z);
+    }
+
+    /*! Rotates a 3D vector by a X-Y-Z rotation, taking the X, Y, and Z angles in radians as a vector.
+
+        \sa shz::xmtrx::init_rotation_xyz()
+    */
+    SHZ_FORCE_INLINE vec3 rotate_xyz(const vec3& angles) const noexcept {
+        return shz_vec3_rotate_xyz(*this, angles.x, angles.y, angles.z);
+    }
+
+    //! C++ wrapper for shz_vec3_rotate_xyz_u16().
+    SHZ_FORCE_INLINE vec3 rotate_xyz(uint16_t x, uint16_t y, uint16_t z) const noexcept {
+        return shz_vec3_rotate_xyz_u16(*this, x, y, z);
+    }
+
+    /*! Rotates a 3D vector by a Z-Y-X rotation, with the corresponding angles given in radians.
+
+        \sa shz::xmtrx::init_rotation_zyx()
+    */
+    SHZ_FORCE_INLINE vec3 rotate_zyx(float z, float y, float x) const noexcept {
+        return shz_vec3_rotate_zyx(*this, z, y, x);
+    }
+
+    /*! Rotates a 3D vector by a Z-Y-X rotation, taking the X, Y, and Z angles in radians as a vector.
+
+        \sa shz::xmtrx::init_rotation_zyx()
+    */
+    SHZ_FORCE_INLINE vec3 rotate_zyx(const vec3& angles) const noexcept {
+        return shz_vec3_rotate_zyx(*this, angles.z, angles.y, angles.x);
+    }
+
+    //! C++ wrapper for shz_vec3_rotate_zyx_u16().
+    SHZ_FORCE_INLINE vec3 rotate_zyx(uint16_t z, uint16_t y, uint16_t x) const noexcept {
+        return shz_vec3_rotate_zyx_u16(*this, z, y, x);
+    }
+
+    /*! Rotates a 3D vector by a Z-X-Y rotation, with the corresponding angles given in radians.
+
+        \sa shz::xmtrx::init_rotation_zxy()
+    */
+    SHZ_FORCE_INLINE vec3 rotate_zxy(float z, float x, float y) const noexcept {
+        return shz_vec3_rotate_zxy(*this, z, x, y);
+    }
+
+    /*! Rotates a 3D vector by a Z-X-Y rotation, taking the X, Y, and Z angles in radians as a vector.
+
+        \sa shz::xmtrx::init_rotation_zxy()
+    */
+    SHZ_FORCE_INLINE vec3 rotate_zxy(const vec3& angles) const noexcept {
+        return shz_vec3_rotate_zxy(*this, angles.z, angles.x, angles.y);
+    }
+
+    //! C++ wrapper for shz_vec3_rotate_zxy_u16().
+    SHZ_FORCE_INLINE vec3 rotate_zxy(uint16_t z, uint16_t x, uint16_t y) const noexcept {
+        return shz_vec3_rotate_zxy_u16(*this, z, x, y);
+    }
+
+    /*! Rotates a 3D vector by a Y-X-Z rotation, with the corresponding angles given in radians.
+
+        \sa shz::xmtrx::init_rotation_yxz()
+    */
+    SHZ_FORCE_INLINE vec3 rotate_yxz(float y, float x, float z) const noexcept {
+        return shz_vec3_rotate_yxz(*this, y, x, z);
+    }
+
+    /*! Rotates a 3D vector by a Y-Z-X rotation, with the corresponding angles given in radians.
+
+        \sa shz::xmtrx::init_rotation_yzx()
+    */
+    SHZ_FORCE_INLINE vec3 rotate_yzx(float y, float z, float x) const noexcept {
+        return shz_vec3_rotate_yzx(*this, y, z, x);
+    }
+
+    /*! Rotates a 3D vector by a Y-X-Z rotation, taking the X, Y, and Z angles in radians as a vector.
+
+        \sa shz::xmtrx::init_rotation_yxz()
+    */
+    SHZ_FORCE_INLINE vec3 rotate_yxz(const vec3& angles) const noexcept {
+        return shz_vec3_rotate_yxz(*this, angles.y, angles.x, angles.z);
+    }
+
+    /*! Rotates a 3D vector by a Y-Z-X rotation, taking the X, Y, and Z angles in radians as a vector.
+
+        \sa shz::xmtrx::init_rotation_yzx()
+    */
+    SHZ_FORCE_INLINE vec3 rotate_yzx(const vec3& angles) const noexcept {
+        return shz_vec3_rotate_yzx(*this, angles.y, angles.z, angles.x);
+    }
+
+    //! C++ wrapper for shz_vec3_rotate_yxz_u16().
+    SHZ_FORCE_INLINE vec3 rotate_yxz(uint16_t y, uint16_t x, uint16_t z) const noexcept {
+        return shz_vec3_rotate_yxz_u16(*this, y, x, z);
+    }
+
+    //! C++ wrapper for shz_vec3_rotate_yzx_u16().
+    SHZ_FORCE_INLINE vec3 rotate_yzx(uint16_t y, uint16_t z, uint16_t x) const noexcept {
+        return shz_vec3_rotate_yzx_u16(*this, y, z, x);
+    }
+
+    /*! Rotates a 3D vector by the given number of radians about the given axis.
+
+        \sa shz::xmtrx::init_rotation()
+    */
+    SHZ_FORCE_INLINE vec3 rotate(float angle, const vec3& axis) const noexcept {
+        return shz_vec3_rotate(*this, angle, axis);
+    }
+
+    /*! Rotates a 3D vector by the given number of radians about the axis with the given components.
+
+        \sa shz::xmtrx::init_rotation()
+    */
+    SHZ_FORCE_INLINE vec3 rotate(float angle, float x, float y, float z) const noexcept {
+        return shz_vec3_rotate(*this, angle, shz_vec3_init(x, y, z));
+    }
+
+    //! C++ wrapper for shz_vec3_rotate_u16().
+    SHZ_FORCE_INLINE vec3 rotate(uint16_t radians16, const vec3& axis) const noexcept {
+        return shz_vec3_rotate_u16(*this, radians16, axis);
+    }
+
+    //! C++ wrapper for shz_vec3_rotate_u16(), taking the axis as individual components.
+    SHZ_FORCE_INLINE vec3 rotate(uint16_t radians16, float x, float y, float z) const noexcept {
+        return shz_vec3_rotate_u16(*this, radians16, shz_vec3_init(x, y, z));
+    }
+
+    /*! Rotates a 3D vector by the given number of radians about the given unit-length axis.
+
+        \sa shz::xmtrx::init_rotation_dir()
+    */
+    SHZ_FORCE_INLINE vec3 rotate_dir(float angle, const vec3& axis) const noexcept {
+        return shz_vec3_rotate_dir(*this, angle, axis);
+    }
+
+    /*! Rotates a 3D vector by the given number of radians about the unit-length axis with the given components.
+
+        \sa shz::xmtrx::init_rotation_dir()
+    */
+    SHZ_FORCE_INLINE vec3 rotate_dir(float angle, float x, float y, float z) const noexcept {
+        return shz_vec3_rotate_dir(*this, angle, shz_vec3_init(x, y, z));
+    }
+
+    //! C++ wrapper for shz_vec3_rotate_dir_u16().
+    SHZ_FORCE_INLINE vec3 rotate_dir(uint16_t radians16, const vec3& axis) const noexcept {
+        return shz_vec3_rotate_dir_u16(*this, radians16, axis);
+    }
+
+    //! C++ wrapper for shz_vec3_rotate_dir_u16(), taking the axis as individual components.
+    SHZ_FORCE_INLINE vec3 rotate_dir(uint16_t radians16, float x, float y, float z) const noexcept {
+        return shz_vec3_rotate_dir_u16(*this, radians16, shz_vec3_init(x, y, z));
     }
 //! @}
 
@@ -623,11 +878,6 @@ struct vec3: vecN<vec3, shz_vec3_t, 3> {
     //! Returns a 3D vector which is perpendicular to this vector.
     SHZ_FORCE_INLINE vec3 perp() const noexcept {
         return shz_vec3_perp(*this);
-    }
-
-    //! Returns the 3D reject vector of the given vector and another.
-    SHZ_FORCE_INLINE vec3 reject(const vec3& onto) const noexcept {
-        return shz_vec3_reject(*this, onto);
     }
 
     //! Computes the barycentric coordinates `<u, v, w>` for the given 3D vector, within the plane of the triangle formed by the given vertices, \p a, \p b, and \p c.

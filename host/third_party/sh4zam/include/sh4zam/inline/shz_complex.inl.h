@@ -23,7 +23,7 @@ SHZ_FORCE_INLINE float shz_cimagf(shz_complex_t c) SHZ_NOEXCEPT {
 }
 
 SHZ_FORCE_INLINE shz_complex_t shz_cinitf(float real, float imag) SHZ_NOEXCEPT {
-    return SHZ_INIT(shz_complex_t, real, imag);
+    return SHZ_INIT(shz_complex_t, { { real, imag } });
 }
 
 SHZ_FORCE_INLINE shz_complex_t shz_cpolarf(float r, float theta) SHZ_NOEXCEPT {
@@ -49,7 +49,7 @@ SHZ_FORCE_INLINE shz_complex_t shz_cmulf(shz_complex_t lhs, shz_complex_t rhs) S
 }
 
 SHZ_FORCE_INLINE shz_complex_t shz_cdivf(shz_complex_t num, shz_complex_t denom) SHZ_NOEXCEPT {
-    float inv_mag = shz_invf(shz_cnormf(denom));
+    float inv_mag = shz_invf_fsrra(shz_cnormf(denom));
 
     return shz_cinitf((num.real * denom.real + num.imag * denom.imag) * inv_mag,
                       (num.imag * denom.real - num.real * denom.imag) * inv_mag);
@@ -266,10 +266,14 @@ SHZ_INLINE shz_complex_t shz_casinhf(shz_complex_t c) SHZ_NOEXCEPT {
 }
 
 SHZ_INLINE shz_complex_t shz_cacoshf(shz_complex_t c) SHZ_NOEXCEPT {
-    shz_complex_t s1 = shz_csqrtf(shz_csubf(c, shz_cinitf(1.0f, 0.0f)));
-    shz_complex_t s2 = shz_csqrtf(shz_caddf(c, shz_cinitf(1.0f, 0.0f)));
+    const float ax = shz_fabsf(c.real);
+    const float ay = shz_fabsf(c.imag);
+    const shz_complex_t w = shz_csqrtf(
+                            shz_cinitf(shz_fmaf(ax, ax, -shz_fmaf(ay, ay, 1.0f)), 2.0f * ax * ay));
+    const shz_complex_t l  = shz_clogf(shz_cinitf(ax + w.real, ay + w.imag));
+    const float         im = (c.real < 0.0f)? (SHZ_F_PI - l.imag) : l.imag;
 
-    return shz_clogf(shz_caddf(c, shz_cmulf(s1, s2)));
+    return shz_cinitf(l.real, shz_copysignf(im, c.imag));
 }
 
 SHZ_INLINE shz_complex_t shz_catanhf(shz_complex_t c) SHZ_NOEXCEPT {

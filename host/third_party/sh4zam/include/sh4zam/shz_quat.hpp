@@ -21,6 +21,7 @@
 #include "shz_vector.hpp"
 
 #ifdef SHZ_CPP20
+#   include <algorithm>
 #   include <compare>
 #endif
 
@@ -70,7 +71,7 @@ namespace shz {
         SHZ_FORCE_INLINE static quat identity() noexcept {
             return shz_quat_identity();
         }
-        
+
         //! C++ convenience wrapper for shz_quat_from_rotation_xyz().
         SHZ_FORCE_INLINE static quat from_rotation_xyz(float x, float y, float z) noexcept {
             return shz_quat_from_rotation_xyz(x, y, z);
@@ -91,24 +92,34 @@ namespace shz {
             return shz_quat_from_rotation_yxz(y, x, z);
         }
 
+        //! C++ convenience wrapper for shz_quat_from_rotation_yzx().
+        SHZ_FORCE_INLINE static quat from_rotation_yzx(float y, float z, float x) noexcept {
+            return shz_quat_from_rotation_yzx(y, z, x);
+        }
+
         //! C++ convenience wrapper for shz_quat_from_rotation_xyz_u16().
-        SHZ_FORCE_INLINE static quat from_rotation_xyz_u16(uint16_t x, uint16_t y, uint16_t z) noexcept {
+        SHZ_FORCE_INLINE static quat from_rotation_xyz(uint16_t x, uint16_t y, uint16_t z) noexcept {
             return shz_quat_from_rotation_xyz_u16(x, y, z);
         }
 
         //! C++ convenience wrapper for shz_quat_from_rotation_zyx_u16().
-        SHZ_FORCE_INLINE static quat from_rotation_zyx_u16(uint16_t z, uint16_t y, uint16_t x) noexcept {
+        SHZ_FORCE_INLINE static quat from_rotation_zyx(uint16_t z, uint16_t y, uint16_t x) noexcept {
             return shz_quat_from_rotation_zyx_u16(z, y, x);
         }
 
         //! C++ convenience wrapper for shz_quat_from_rotation_zxy_u16().
-        SHZ_FORCE_INLINE static quat from_rotation_zxy_u16(uint16_t z, uint16_t x, uint16_t y) noexcept {
+        SHZ_FORCE_INLINE static quat from_rotation_zxy(uint16_t z, uint16_t x, uint16_t y) noexcept {
             return shz_quat_from_rotation_zxy_u16(z, x, y);
         }
 
         //! C++ convenience wrapper for shz_quat_from_rotation_yxz_u16().
-        SHZ_FORCE_INLINE static quat from_rotation_yxz_u16(uint16_t y, uint16_t x, uint16_t z) noexcept {
+        SHZ_FORCE_INLINE static quat from_rotation_yxz(uint16_t y, uint16_t x, uint16_t z) noexcept {
             return shz_quat_from_rotation_yxz_u16(y, x, z);
+        }
+
+        //! C++ convenience wrapper for shz_quat_from_rotation_yzx_u16().
+        SHZ_FORCE_INLINE static quat from_rotation_yzx(uint16_t y, uint16_t z, uint16_t x) noexcept {
+            return shz_quat_from_rotation_yzx_u16(y, z, x);
         }
 
         //! Initializes a quaternion which is a rotation in \p angle radians about the given \p axis.
@@ -148,6 +159,33 @@ namespace shz {
 
         //! @}
 
+        /*! \name  Loading and Storing
+            \brief Routines for converting to and from layout-compatible memory.
+            @{
+        */
+
+        //! C++ wrapper around shz_quat_load_wxyz().
+        SHZ_FORCE_INLINE static quat load_wxyz(const void* data) noexcept {
+            return shz_quat_load_wxyz(data);
+        }
+
+        //! C++ wrapper around shz_quat_load_xyzw().
+        SHZ_FORCE_INLINE static quat load_xyzw(const void* data) noexcept {
+            return shz_quat_load_xyzw(data);
+        }
+
+        //! C++ wrapper around shz_quat_store_wxyz().
+        SHZ_FORCE_INLINE void store_wxyz(void* data) const noexcept {
+            shz_quat_store_wxyz(*this, data);
+        }
+
+        //! C++ wrapper around shz_quat_store_xyzw().
+        SHZ_FORCE_INLINE void store_xyzw(void* data) const noexcept {
+            shz_quat_store_xyzw(*this, data);
+        }
+
+        //! @}
+
 #ifdef SHZ_CPP23
 
         /*! \name  Component Accessors
@@ -167,15 +205,19 @@ namespace shz {
 
         //! Returns an iterator to the end of the quaternion -- For STL support.
         SHZ_FORCE_INLINE auto end(this auto&& self) noexcept {
-            return &self[4];
+            return self.e + 4;
         }
 
         //! @}
 
-        //! Generic overloaded operator for assigning a generic "this" type to volatile reference to base C type.
+        //! Assigns a C quaternion to a mutable or volatile quaternion.
         template<typename T>
-        SHZ_FORCE_INLINE auto&& operator=(this T&& self, volatile shz_quat_t other) noexcept {
-            const_cast<std::remove_cvref_t<T>&>(self) = quat(const_cast<shz_quat_t&>(other));
+            requires (!std::is_const_v<std::remove_reference_t<T>>)
+        SHZ_FORCE_INLINE auto&& operator=(this T&& self, shz_quat_t other) noexcept {
+            // A derived class can hide e. Write through the base array
+            // to preserve volatile access to each quaternion component.
+            for(size_t i = 0; i < 4; ++i)
+                self.shz_quat_t::e[i] = other.e[i];
             return std::forward<T>(self);
         }
 
@@ -277,6 +319,11 @@ namespace shz {
         //! Returns the tait-bryan rotation angles about the Y, X, then Z axes which are represented by the given quaternion.
         SHZ_FORCE_INLINE vec3 to_angles_yxz() const noexcept {
             return shz_quat_to_angles_yxz(*this);
+        }
+
+        //! Returns the tait-bryan rotation angles about the Y, Z, then X axes which are represented by the given quaternion.
+        SHZ_FORCE_INLINE vec3 to_angles_yzx() const noexcept {
+            return shz_quat_to_angles_yzx(*this);
         }
 
         //! Returns both the axis and angle of rotation through the pointer arguments.
@@ -487,6 +534,30 @@ namespace shz {
         SHZ_DEPRECATED("Redundant. Use from_rotation_xyz().")
         SHZ_FORCE_INLINE static quat from_angles_xyz(float x, float y, float z) noexcept {
             return shz_quat_from_rotation_xyz(x, y, z);
+        }
+
+        //! Deprecated C++ wrapper around shz_quat_from_rotation_xyz_u16(). Use the uint16_t overload of from_rotation_xyz().
+        SHZ_DEPRECATED("Use the uint16_t overload of shz::quat::from_rotation_xyz().")
+        SHZ_FORCE_INLINE static quat from_rotation_xyz_u16(uint16_t x, uint16_t y, uint16_t z) noexcept {
+            return shz_quat_from_rotation_xyz_u16(x, y, z);
+        }
+
+        //! Deprecated C++ wrapper around shz_quat_from_rotation_zyx_u16(). Use the uint16_t overload of from_rotation_zyx().
+        SHZ_DEPRECATED("Use the uint16_t overload of shz::quat::from_rotation_zyx().")
+        SHZ_FORCE_INLINE static quat from_rotation_zyx_u16(uint16_t z, uint16_t y, uint16_t x) noexcept {
+            return shz_quat_from_rotation_zyx_u16(z, y, x);
+        }
+
+        //! Deprecated C++ wrapper around shz_quat_from_rotation_zxy_u16(). Use the uint16_t overload of from_rotation_zxy().
+        SHZ_DEPRECATED("Use the uint16_t overload of shz::quat::from_rotation_zxy().")
+        SHZ_FORCE_INLINE static quat from_rotation_zxy_u16(uint16_t z, uint16_t x, uint16_t y) noexcept {
+            return shz_quat_from_rotation_zxy_u16(z, x, y);
+        }
+
+        //! Deprecated C++ wrapper around shz_quat_from_rotation_yxz_u16(). Use the uint16_t overload of from_rotation_yxz().
+        SHZ_DEPRECATED("Use the uint16_t overload of shz::quat::from_rotation_yxz().")
+        SHZ_FORCE_INLINE static quat from_rotation_yxz_u16(uint16_t y, uint16_t x, uint16_t z) noexcept {
+            return shz_quat_from_rotation_yxz_u16(y, x, z);
         }
 
         //! @}

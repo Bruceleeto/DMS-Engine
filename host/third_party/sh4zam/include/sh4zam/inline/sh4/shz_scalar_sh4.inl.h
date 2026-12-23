@@ -18,17 +18,22 @@
 #ifndef SHZ_SCALAR_SH4_INL_H
 #define SHZ_SCALAR_SH4_INL_H
 
-/*
-    Private toggle for swapping SH4 back-end to use the FIPR instruction for
-    dot products and squared magnitude routines. Defaults to disabled.
-*/
-//#define SHZ_SH4_DOT_FIPR
+#include "shz_cdefs_sh4.inl.h"
 
-SHZ_FORCE_INLINE float shz_dot8f_sh4(float x1, float y1, float z1, float w1,
-                                     float x2, float y2, float z2, float w2) SHZ_NOEXCEPT {
-#ifndef SHZ_SH4_DOT_FIPR
-    return x1 * x2 + y1 * y2 + z1 * z2 + w1 * w2;
+/* Compiler is smart enough to do the right thing for SH4 when it contracts.
+   Smarter than even using the builtin (seriously). */
+SHZ_FORCE_INLINE float shz_fmaf_sh4(float a, float b, float c) SHZ_NOEXCEPT {
+#if defined(SHZ_GNUC) && defined(__FP_FAST_FMAF) && \
+    (!defined(__OPTIMIZE__) || defined(SHZ_NO_FP_CONTRACT))
+    return __builtin_fmaf(a, b, c);
 #else
+    return a * b + c;
+#endif
+}
+
+SHZ_FORCE_INLINE float shz_fipr_sh4(float x1, float y1, float z1, float w1,
+                                    float x2, float y2, float z2, float w2) SHZ_NOEXCEPT {
+    SHZ_ASSERT_FPSCR_PR_(0);
     register float rx1 asm("fr4")  = y1;
     register float ry1 asm("fr5")  = x1;
     register float rz1 asm("fr6")  = w1;
@@ -44,16 +49,30 @@ SHZ_FORCE_INLINE float shz_dot8f_sh4(float x1, float y1, float z1, float w1,
           "f" (rx2), "f" (ry2), "f" (rz2));
 
     return rw2;
+}
+
+/*
+    Private toggle for swapping SH4 back-end to use the FIPR instruction for
+    dot products and squared magnitude routines. Defaults to disabled.
+*/
+//#define SHZ_SH4_DOT_FIPR
+
+SHZ_FORCE_INLINE float shz_dot8f_sh4(float x1, float y1, float z1, float w1,
+                                     float x2, float y2, float z2, float w2) SHZ_NOEXCEPT {
+#ifndef SHZ_SH4_DOT_FIPR
+    return x1 * x2 + y1 * y2 + z1 * z2 + w1 * w2;
+#else
+    return shz_fipr_sh4(x1, y1, z1, w1, x2, y2, z2, w2);
 #endif
 }
 
 SHZ_FORCE_INLINE float shz_dot6f_sh4(float x1, float y1, float z1,
                                      float x2, float y2, float z2) SHZ_NOEXCEPT {
-    return shz_dot8f_sh4(x1, y1, z1, 0.0f,
-                         x2, y2, z2, 0.0f);
+    return shz_dot8f_sh4(x1, y1, z1, 0.0f, x2, y2, z2, 0.0f);
 }
 
 SHZ_FORCE_INLINE float shz_mag_sqr4f_sh4(float x, float y, float z, float w) SHZ_NOEXCEPT {
+    SHZ_ASSERT_FPSCR_PR_(0);
 #ifndef SHZ_SH4_DOT_FIPR
     return x * x + y * y + z * z + w * w;
 #else
@@ -74,10 +93,28 @@ SHZ_FORCE_INLINE float shz_mag_sqr3f_sh4(float x, float y, float z) SHZ_NOEXCEPT
     return shz_mag_sqr4f_sh4(x, y, z, 0.0f);
 }
 
+SHZ_FORCE_INLINE float shz_opaquef_sh4(float value) SHZ_NOEXCEPT {
+    asm("" : "+f" (value));
+
+    return value;
+}
+
 SHZ_FORCE_INLINE float shz_inv_sqrtf_fsrra_sh4(float x) SHZ_NOEXCEPT {
+    SHZ_ASSERT_FPSCR_PR_(0);
     asm("fsrra %0" : "+f" (x));
 
     return x;
+}
+
+SHZ_FORCE_INLINE float shz_sqrtf_sh4(float x) SHZ_NOEXCEPT {
+    SHZ_ASSERT_FPSCR_PR_(0);
+#if defined(SHZ_GNUC) && defined(__NO_MATH_ERRNO__)
+    return __builtin_sqrtf(x);
+#else
+    asm("fsqrt %0" : "+f" (x));
+
+    return x;
+#endif
 }
 
 #if 1
@@ -150,6 +187,7 @@ SHZ_FORCE_INLINE float shz_cbrt_magic_sh4_broken(float x) SHZ_NOEXCEPT {
 /* Routine gifted from World Series Baseball 2k2.
    Credit to its lead technologist, John Brooks. */
 SHZ_FORCE_INLINE float shz_powif_sh4(float x, int n) SHZ_NOEXCEPT {
+    SHZ_ASSERT_FPSCR_PR_(0);
     float result, tmp;
 
     asm(R"(
@@ -179,6 +217,15 @@ SHZ_FORCE_INLINE float shz_powif_sh4(float x, int n) SHZ_NOEXCEPT {
     : "t");
 
     return result;
+}
+
+SHZ_FORCE_INLINE float shz_remquof_sh4(float num, float denom, int* quot) SHZ_NOEXCEPT {
+    float       float_quot;
+    const float remainder = shz_fremquof(num, denom, &float_quot);
+
+    *quot = (int)float_quot;
+
+    return remainder;
 }
 
 #endif

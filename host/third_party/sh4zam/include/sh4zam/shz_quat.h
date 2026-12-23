@@ -44,12 +44,16 @@ typedef struct shz_quat {
                 shz_vec3_t axis; //!< 3D vector representing axis of rotation
             };
         };
+        shz_vec4_t vec;          //!< 4D vector API compatibility
         float e[4];              //!< Array-indexed components.
     };
 } shz_quat_t;
 
 //! Alternate shz_quat_t C typedef for those who hate POSIX style.
 typedef shz_quat_t shz_quat;
+
+//! Structure which may safely alias arbitrary memory as a shz_quat_t.
+SHZ_DEFINE_ALIASING_STRUCT(shz_alias_quat_t, shz_quat_t);
 
 /*! \name  Initialization
     \brief Routines for creating and initializing quaternions.
@@ -83,11 +87,14 @@ SHZ_INLINE shz_quat_t shz_quat_from_rotation_zxy(float zAngle, float xAngle, flo
 //! Returns the quaternion of the rotation shz_xmtrx_init_rotation_yxz() builds, Qy * Qx * Qz, from angles in radians.
 SHZ_INLINE shz_quat_t shz_quat_from_rotation_yxz(float yAngle, float xAngle, float zAngle) SHZ_NOEXCEPT;
 
+//! Returns the quaternion of the rotation shz_xmtrx_init_rotation_yzx() builds, Qy * Qz * Qx, from angles in radians.
+SHZ_INLINE shz_quat_t shz_quat_from_rotation_yzx(float yAngle, float zAngle, float xAngle) SHZ_NOEXCEPT;
+
 /*! Equivalent to shz_quat_from_rotation_xyz(), with 16-bit binary angles (65536 per turn, the FSCA unit).
 
     For games whose orientations are stored as 16-bit angles, such as N64 titles. Signed 16-bit
-    angles can be passed as they are. The angles are converted to radians and forwarded to
-    shz_quat_from_rotation_xyz(), so the half angles are quantized to FSCA's 1/65536 of a turn,
+    angles can be passed as they are. Each angle is halved with an arithmetic shift and passed
+    straight to shz_sincosu16(), so the half angles are quantized to FSCA's 1/65536 of a turn,
     which can be off by up to half a unit for odd angles.
 
     \sa shz_quat_from_rotation_xyz(), shz_sincosu16()
@@ -102,6 +109,9 @@ SHZ_INLINE shz_quat_t shz_quat_from_rotation_zxy_u16(uint16_t zAngle, uint16_t x
 
 //! Equivalent to shz_quat_from_rotation_yxz(), with 16-bit binary angles.
 SHZ_INLINE shz_quat_t shz_quat_from_rotation_yxz_u16(uint16_t yAngle, uint16_t xAngle, uint16_t zAngle) SHZ_NOEXCEPT;
+
+//! Equivalent to shz_quat_from_rotation_yzx(), with 16-bit binary angles.
+SHZ_INLINE shz_quat_t shz_quat_from_rotation_yzx_u16(uint16_t yAngle, uint16_t zAngle, uint16_t xAngle) SHZ_NOEXCEPT;
 
 //! Initializes and returns a quaternion representing a rotation of \p angle radians about the given \p axis.
 SHZ_INLINE shz_quat_t shz_quat_from_axis_angle(shz_vec3_t axis, float angle) SHZ_NOEXCEPT;
@@ -241,6 +251,26 @@ SHZ_INLINE shz_vec3_t shz_quat_to_angles_zxy(shz_quat_t q) SHZ_NOEXCEPT;
 */
 SHZ_INLINE shz_vec3_t shz_quat_to_angles_yxz(shz_quat_t q) SHZ_NOEXCEPT;
 
+/*! Decomposes the given quaternion into Y, Z, then X Tait-Bryan angles.
+
+    Returns the angles a, b, and c, in radians, such that the given quaternion is equal to
+    Qy(a) * Qz(b) * Qx(c), making this the inverse of
+    shz_quat_from_rotation_yzx(). The angles are returned in the same order as that routine
+    takes them: x = Y angle, y = Z angle, z = X angle.
+
+    The outer angles are in [-PI, PI] and the middle angle is in [-PI/2, PI/2].
+
+    \note   At gimbal lock, when the middle angle is +/-PI/2, the outer angles are not unique.
+            The returned angles still reconstruct the same rotation.
+
+    \param  q   Unit quaternion to decompose.
+
+    \returns    The Y, Z, and X angles of rotation, in radians.
+
+    \sa shz_quat_from_rotation_yzx(), shz_quat_to_angles_yxz()
+*/
+SHZ_INLINE shz_vec3_t shz_quat_to_angles_yzx(shz_quat_t q) SHZ_NOEXCEPT;
+
 //! Returns the squared magnitude of the given quaternion.
 SHZ_INLINE float shz_quat_magnitude_sqr(shz_quat_t quat) SHZ_NOEXCEPT;
 
@@ -374,7 +404,21 @@ SHZ_INLINE shz_quat_t shz_quat_sub(shz_quat_t q, shz_quat_t p) SHZ_NOEXCEPT;
 //! Scales the components of the given quaternion by the given factor.
 SHZ_INLINE shz_quat_t shz_quat_scale(shz_quat_t q, float f) SHZ_NOEXCEPT;
 
-//! Multiplies the two quaternions, returning the result as a new quaternion.
+/*! Multiplies the two quaternions, returning the result as a new quaternion.
+
+    Fastest way to do a one-off multiplication between two quaternions without
+    clobbering XMTRX.
+
+    \note If multiplying a batch of quaternions against a single \p q1, OR if
+          clobbering XMTRX is acceptable, favor shz_xmtrx_load_apply_store_quat().
+
+    \param  q1  The first quaternion to multiply, on the left
+    \param  q2  The second quaternion to multiply, on the right.
+
+    \returns    The resulting quaternion from multiplying \p q1 by \p q2.
+
+    \sa shz_xmtrx_load_apply_store_quat()
+*/
 SHZ_INLINE shz_quat_t shz_quat_mult(shz_quat_t q1, shz_quat_t q2) SHZ_NOEXCEPT;
 
 //! Divides quaternion \p p by quaternion \p q (multiplying by its inverse), returning the resulting quaternion.
@@ -425,6 +469,78 @@ SHZ_INLINE shz_vec3_t shz_quat_transform_vec3(shz_quat_t q, shz_vec3_t v) SHZ_NO
 
 //! @}
 
+/*! \name  Adapters
+    \brief API for converting SH4ZAM quaternions to other quaternion types.
+    @{
+*/
+
+/*! Loads a layout-compatible chunk of memory as a shz_quat_t in WXYZ order.
+
+    \note This is a zero-overhead conversion, typically.
+
+    \warning
+    \p data must be a 4-byte aligned set of 4 contiguous floats in-memory.
+
+    \param  data    Memory chunk to be loaded as a shz_quat_t.
+    \returns        \p data loaded into a shz_quat_t.
+
+    \sa shz_quat_store_wxyz(), shz_quat_load_xyzw()
+*/
+SHZ_INLINE shz_quat_t shz_quat_load_wxyz(const void* data) SHZ_NOEXCEPT;
+
+/*! Loads a layout-compatible chunk of memory as a shz_quat_t in XYZW order.
+
+    \note This is a zero-overhead conversion, typically.
+
+    \warning
+    \p data must be a 4-byte aligned set of 4 contiguous floats in-memory.
+
+    \param  data    Memory chunk to be loaded as a shz_quat_t.
+    \returns        \p data loaded into a shz_quat_t.
+
+    \sa shz_quat_store_xyzw(), shz_quat_load_wxyz()
+*/
+SHZ_INLINE shz_quat_t shz_quat_load_xyzw(const void* data) SHZ_NOEXCEPT;
+
+/*! Stores a shz_quat_t into a layout-compatible chunk of memory in WXYZ order.
+
+    \note This is a zero-overhead conversion, typically.
+
+    \warning
+    \p data must 4-byte aligned!
+
+    \param  quat    shz_quat_t type to store into \p data.
+    \param  data    Memory chunk to store \p quat into.
+
+    \sa shz_quat_load_wxyz(), shz_quat_store_xyzw()
+*/
+SHZ_INLINE void shz_quat_store_wxyz(shz_quat_t quat, void* data) SHZ_NOEXCEPT;
+
+/*! Stores a shz_quat_t into a layout-compatible chunk of memory in XYZW order.
+
+    \note This is a zero-overhead conversion, typically.
+
+    \warning
+    \p data must 4-byte aligned!
+
+    \param  quat    shz_quat_t type to store into \p data.
+    \param  data    Memory chunk to store \p quat into.
+
+    \sa shz_quat_load_xyzw(), shz_quat_store_wxyz()
+*/
+SHZ_INLINE void shz_quat_store_xyzw(shz_quat_t quat, void* data) SHZ_NOEXCEPT;
+
+//! Dereferences the given pointer to a sequence of 4 floats (in WXYZ order) as a shz_quat_t.
+#define shz_quat_deref(ptr)         ((*((shz_alias_quat_t*)(ptr))).value)
+
+//! Conversion operator for converting any value of a compatible-type into a shz_quat_t.
+#define shz_quat_from(value)        SHZ_CONVERT(shz_quat_t, value)
+
+//! Conversion operator for converting a shz_quat_t into any compatible-type value.
+#define shz_quat_to(type, quat)     SHZ_CONVERT(type, quat)
+
+//! @}
+
 /*! \name  Deprecated
     \brief Deprecated routines, kept only for backwards compatibility.
     @{
@@ -448,7 +564,18 @@ SHZ_INLINE shz_quat_t shz_quat_from_angles_xyz(float xangle, float yangle, float
 
 //! @}
 
-#include "inline/shz_quat.inl.h"
+#define SHZ_QUAT_DECLARED_
+
+#include "shz_xmtrx.h"
+#include "shz_matrix.h"
+
+#if defined(SHZ_QUAT_DECLARED_) && defined(SHZ_XMTRX_DECLARED_) && \
+    defined(SHZ_MATRIX_DECLARED_) && !defined(SHZ_LINALG_INL_)
+#   define SHZ_LINALG_INL_
+#   include "inline/shz_quat.inl.h"
+#   include "inline/shz_xmtrx.inl.h"
+#   include "inline/shz_matrix.inl.h"
+#endif
 
 SHZ_DECLS_END
 
