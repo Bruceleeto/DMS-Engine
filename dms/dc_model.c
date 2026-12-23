@@ -296,6 +296,10 @@ static int        g_flat;
  * are then laid over it, multiplied, as a second pass (draw_cel). */
 #define CEL_RAMP_W 64
 #define CEL_RAMP_H 8
+/* U from light caught (0 to 127): onto the middle of the first and last
+ * texels, so 0 and full light land inside the ramp */
+#define CEL_U0 (0.5f / CEL_RAMP_W)
+#define CEL_UK ((CEL_RAMP_W - 1.0f) / (CEL_RAMP_W * 127.0f))
 
 static pvr_ptr_t      g_cel_tex;
 static pvr_poly_hdr_t g_cel_hdr __attribute__((aligned(32)));
@@ -358,9 +362,28 @@ void dc_model_set_lights(const DCLight* lights, int count) {
     }
 }
 
+static uint32_t colour_byte(float c) {
+    return c >= 1.0f ? 255 : c <= 0.0f ? 0 : (uint32_t)(c * 255.0f);
+}
+
+/* The light's colour, which the ramp is modulated by */
+static uint32_t cel_argb(void) {
+    if (g_light.r <= 0.0f && g_light.g <= 0.0f && g_light.b <= 0.0f) return 0xFFFFFFFFu;
+    return 0xFF000000u | (colour_byte(g_light.r) << 16) |
+           (colour_byte(g_light.g) << 8) | colour_byte(g_light.b);
+}
+
+void dc_model_set_cel(DMSModel* model, bool on) { if (model) model->no_cel = !on; }
+
+void dc_model_set_outline(DMSModel* model, float width, uint32_t color) {
+    if (!model) return;
+    model->ink_width = width > 0.0f ? width : 0.0f;
+    model->ink_color = color | 0xFF000000u;
+}
+
 void dc_model_set_light(const DCLight* light) { dc_model_set_lights(light, light ? 1 : 0); }
 
-bool dc_model_cel_on(void) { return g_cel_bands != 0; }
+bool dc_model_cel_on(const DMSModel* model) { return g_cel_bands != 0 && !model->no_cel; }
 
 int dc_model_points(DMSModel* model, const char* material,
                     shz_vec3_t* out, int max) {
@@ -1881,17 +1904,46 @@ static inline void light_to_bone(const shz_mat4x4_t* skin) {
     }
 }
 
-enum { SKIN_PLAIN, SKIN_TINT, SKIN_LIT };
+enum {
+    SKIN_PLAIN, SKIN_TINT, SKIN_LIT,
+    SKIN_STEP,   /* the light in the cel bands' steps, a vertex at a time: cutout meshes */
+    SKIN_CEL,    /* the cel pass: U is the light caught, into the ramp */
+    SKIN_INK,    /* the outline: pushed out along the normals, in one colour */
+};
+static float    g_ink_push;     /* the outline's width, over an int8 normal's length */
+static uint32_t g_pass_argb;    /* the one colour of the cel pass and the outline */
+
+static inline float catch_first(const DMSVertex* s) {
+    return g_ml_suns ? catch_sun(s, &g_ml[0]) : catch_light(s, &g_ml[0]);
+}
+
+/* A cutout mesh cannot have the cel pass: the sorted TR list has only "as near
+ * or nearer" to test with, so the bands would fill its holes in. Its vertices
+ * take the same steps instead, blended across the triangle between them. */
+static inline uint32_t shade_step(const DMSVertex* s) {
+    int b = (int)(catch_first(s) * (1.0f / 127.0f) * (float)g_cel_bands);
+    if (b > g_cel_bands - 1) b = g_cel_bands - 1;
+    float lit = g_ml_ambient + (float)b * 127.0f / (float)(g_cel_bands - 1);
+    uint32_t c = s->argb;
+    uint32_t r = (((c >> 16) & 0xff) * (uint32_t)(lit * g_ml[0].r)) >> 8;
+    uint32_t g = (((c >>  8) & 0xff) * (uint32_t)(lit * g_ml[0].g)) >> 8;
+    uint32_t v = (( c        & 0xff) * (uint32_t)(lit * g_ml[0].b)) >> 8;
+    if (r > 255) r = 255;
+    if (g > 255) g = 255;
+    if (v > 255) v = 255;
+    c = (c & 0xff000000u) | (r << 16) | (g << 8) | v;
+    return g_tint_on ? tint_argb(c) : c;
+}
 
 /* A vertex's bone differs from the last one's: its skin matrix goes in */
 static inline __attribute__((always_inline))
 void skin_bone(const DMSSkeleton* sk, int bone_id, const shz_mat4x4_t* mvp, const int mode) {
-    if (mode == SKIN_LIT) light_to_bone(&sk->bones[bone_id].skinMatrix);
+    if (mode == SKIN_LIT || mode == SKIN_STEP || mode == SKIN_CEL) light_to_bone(&sk->bones[bone_id].skinMatrix);
     shz_xmtrx_load_apply_4x4(mvp, &sk->bones[bone_id].skinMatrix);
     g_stats.skin_bone_loads++;
 }
 
-/* One loop, built three times by render_skinned with the mode fixed: with
+/* One loop, built once for each mode by render_skinned with the mode fixed: with
  * shade() in the same loop GCC kept every value on the stack even unlit. Each
  * vertex is sent in the loop pass that transforms it: a bone change loads a
  * matrix, which takes every FP register, so a vertex carried over to the next
@@ -1923,11 +1975,18 @@ void skin_loop(const DMSVertex* src, int count, const DMSSkeleton* sk,
         }
 
         /* No -z: Z negation is baked into MVP scale */
-        shz_vec4_t t = shz_xmtrx_transform_vec4(
-            shz_vec4_init(src[i].x, src[i].y, src[i].z, 1.0f)
+        const float push = mode == SKIN_INK ? g_ink_push : 0.0f;
+        shz_vec4_t t = shz_xmtrx_transform_vec4(mode == SKIN_INK
+            ? shz_vec4_init(src[i].x + src[i].nx * push, src[i].y + src[i].ny * push,
+                            src[i].z + src[i].nz * push, 1.0f)
+            : shz_vec4_init(src[i].x, src[i].y, src[i].z, 1.0f)
         );
         uint32_t argb = src[i].argb;
+        float u = src[i].u + uv_u, v = src[i].v + uv_v;
         if (mode == SKIN_LIT) argb = shade(&src[i]);
+        else if (mode == SKIN_STEP) argb = shade_step(&src[i]);
+        else if (mode == SKIN_CEL) { argb = g_pass_argb; u = CEL_U0 + catch_first(&src[i]) * CEL_UK; v = 0.5f; }
+        else if (mode == SKIN_INK) argb = g_pass_argb;
         else if (mode == SKIN_TINT) {
             if (argb != raw_prev) { raw_prev = argb; tint_prev = tint_argb(argb); }
             argb = tint_prev;
@@ -1936,21 +1995,23 @@ void skin_loop(const DMSVertex* src, int count, const DMSSkeleton* sk,
 
         float inv_w = shz_invf_fsrra(t.w);
         sq = sq_next(sq);
-        sq_put_argb(sq, src[i].flags, t.x * inv_w, t.y * inv_w, inv_w,
-                    src[i].u + uv_u, src[i].v + uv_v, argb);
+        sq_put_argb(sq, src[i].flags, t.x * inv_w, t.y * inv_w, inv_w, u, v, argb);
     }
     sq_end(sq);
 }
 
 static void render_skinned(const DMSVertex* src, int count,
                            const DMSSkeleton* sk,
-                           const shz_mat4x4_t* mvp,
-                           pvr_dr_state_t* dr) {
-    (void)dr;
+                           const shz_mat4x4_t* mvp, int mode) {
     if (count < 1 || !sk) return;
-    if (g_lit)          skin_loop(src, count, sk, mvp, SKIN_LIT);
-    else if (g_tint_on) skin_loop(src, count, sk, mvp, SKIN_TINT);
-    else                skin_loop(src, count, sk, mvp, SKIN_PLAIN);
+    switch (mode) {
+    case SKIN_LIT:  skin_loop(src, count, sk, mvp, SKIN_LIT);  break;
+    case SKIN_TINT: skin_loop(src, count, sk, mvp, SKIN_TINT); break;
+    case SKIN_STEP: skin_loop(src, count, sk, mvp, SKIN_STEP); break;
+    case SKIN_CEL:  skin_loop(src, count, sk, mvp, SKIN_CEL);  break;
+    case SKIN_INK:  skin_loop(src, count, sk, mvp, SKIN_INK);  break;
+    default:        skin_loop(src, count, sk, mvp, SKIN_PLAIN);
+    }
 }
 
 /* A skinned mesh crossing the near plane (a gun held in front of the eye, a
@@ -1960,7 +2021,7 @@ static void render_skinned(const DMSVertex* src, int count,
 static void render_skinned_clipped(const DMSVertex* src, int count,
                                    const DMSSkeleton* sk,
                                    const shz_mat4x4_t* mvp,
-                                   pvr_dr_state_t* dr) {
+                                   pvr_dr_state_t* dr, int mode) {
     if (count < 1 || !sk) return;
     g_dr = dr;
     int last_bone = -1;
@@ -1968,12 +2029,14 @@ static void render_skinned_clipped(const DMSVertex* src, int count,
         SHZ_PREFETCH(&src[i + 4]);
         int bone_id = src[i].pad;
         if (bone_id != last_bone) {
-            skin_bone(sk, bone_id, mvp, g_lit ? SKIN_LIT : SKIN_PLAIN);
+            skin_bone(sk, bone_id, mvp, mode);
             last_bone = bone_id;
         }
         /* No -z: Z negation is baked into MVP scale */
+        const float push = mode == SKIN_INK ? g_ink_push : 0.0f;
         shz_vec4_t t = shz_vec4_swizzle(shz_xmtrx_transform_vec4(
-            shz_vec4_init(src[i].x, src[i].y, src[i].z, 1.0f)), 1, 2, 3, 0);
+            shz_vec4_init(src[i].x + src[i].nx * push, src[i].y + src[i].ny * push,
+                          src[i].z + src[i].nz * push, 1.0f)), 1, 2, 3, 0);
         ClipVertex* cv = &g_clip_buffer[i];
         cv->x = t.x;
         cv->y = t.y;
@@ -1981,8 +2044,11 @@ static void render_skinned_clipped(const DMSVertex* src, int count,
         cv->w = t.w;
         cv->u = src[i].u + g_uv_u;
         cv->v = src[i].v + g_uv_v;
-        cv->argb = g_lit     ? shade(&src[i])
-                 : g_tint_on ? tint_argb(src[i].argb)
+        if (mode == SKIN_CEL) { cv->u = CEL_U0 + catch_first(&src[i]) * CEL_UK; cv->v = 0.5f; }
+        cv->argb = mode == SKIN_LIT  ? shade(&src[i])
+                 : mode == SKIN_STEP ? shade_step(&src[i])
+                 : mode == SKIN_TINT ? tint_argb(src[i].argb)
+                 : mode == SKIN_CEL || mode == SKIN_INK ? g_pass_argb
                              : src[i].argb;
         cv->flags = compute_outcode(cv);
     }
@@ -2018,11 +2084,30 @@ static inline void send_header(pvr_dr_state_t* dr, const DMSMesh* mesh) {
 
 /* Skinned mesh: cull the whole animated bound, then skin + submit.
  * Returns 1 if the mesh was drawn, 0 if culled. */
+enum { PASS_MESH, PASS_CEL, PASS_INK };
+
+/* The outline is the solid meshes again, a little fatter, with the faces
+ * turned to the camera left out: what is left shows only past the edges */
+static void send_ink_header(pvr_dr_state_t* dr, int culling) {
+    alignas(32) static pvr_poly_hdr_t hdr[2];
+    static bool made;
+    if (!made) {
+        for (int i = 0; i < 2; i++) {
+            pvr_poly_cxt_t cxt;
+            pvr_poly_cxt_col(&cxt, PVR_LIST_OP_POLY);
+            cxt.gen.culling = i ? PVR_CULLING_CW : PVR_CULLING_CCW;
+            pvr_poly_compile(&hdr[i], &cxt);
+        }
+        made = true;
+    }
+    dc_send_hdr(dr, &hdr[culling == PVR_CULLING_CCW]);
+}
+
 /* rot: 3 columns, where the model's axes point (dc_draw_ex's rot), used
- * instead of yaw and stretch; NULL for those */
+ * instead of yaw and stretch; NULL for those. pass: PASS_* */
 static int draw_skinned_mesh(DMSMesh* mesh, DMSModel* model,
                              shz_vec3_t pos, float scale, float yaw, shz_vec3_t stretch,
-                             const float* rot, const DCCamera* cam, pvr_dr_state_t* dr) {
+                             const float* rot, const DCCamera* cam, pvr_dr_state_t* dr, int pass) {
     float bcx = model->anim_bound_cx * stretch.x;
     float bcy = model->anim_bound_cy * stretch.y;
     float bcz = model->anim_bound_cz * stretch.z;
@@ -2061,8 +2146,6 @@ static int draw_skinned_mesh(DMSMesh* mesh, DMSModel* model,
     g_stats.meshes_drawn++;
     g_stats.tris_drawn += mesh->tri_count;
 
-    send_header(dr, mesh);
-
     /* The light into the model's space: the yaw, and the stretch as column
      * lengths, which light_to_model divides back out. The rim light is not
      * on the skinned path (its camera is worked out per static model only). */
@@ -2074,6 +2157,26 @@ static int draw_skinned_mesh(DMSMesh* mesh, DMSModel* model,
     lights_at(mesh->bound_cx, mesh->bound_cy, mesh->bound_cz);
     if (g_glow_only) g_lit = 0;
     g_rim_on = 0;
+
+    int mode = g_lit ? SKIN_LIT : g_tint_on ? SKIN_TINT : SKIN_PLAIN;
+    if (pass == PASS_CEL) {
+        mode = SKIN_CEL;
+        g_pass_argb = cel_argb();
+        dc_send_hdr(dr, &g_cel_hdr);
+    } else if (pass == PASS_INK) {
+        mode = SKIN_INK;
+        g_pass_argb = model->ink_color;
+        g_ink_push = model->ink_width * (1.0f / 127.0f);
+        send_ink_header(dr, (mesh->header.mode1 & PVR_TA_PM1_CULLING_MASK) >> PVR_TA_PM1_CULLING_SHIFT);
+    } else {
+        /* Cel shaded, a solid mesh goes out unlit for the cel pass to light */
+        if (g_lit && !g_add && dc_model_cel_on(model)) {
+            int alpha_mode = mesh->material_flags & 0x3;
+            if (alpha_mode == 0)      mode = g_tint_on ? SKIN_TINT : SKIN_PLAIN;
+            else if (alpha_mode == 1) mode = SKIN_STEP;
+        }
+        send_header(dr, mesh);
+    }
 
     /* Build MVP with Z negation baked into scale */
     shz_xmtrx_load_4x4((shz_mat4x4_t*)dc_camera_get_pv(cam));
@@ -2098,8 +2201,8 @@ static int draw_skinned_mesh(DMSMesh* mesh, DMSModel* model,
     g_stats.verts_xformed += mesh->vertex_count;
     uv_scroll_set(mesh);
     int zone = dc_zone_enter(DC_ZONE_SKIN);
-    if (clip) render_skinned_clipped(mesh->vertices, mesh->vertex_count, model->skeleton, &mvp, dr);
-    else      render_skinned(mesh->vertices, mesh->vertex_count, model->skeleton, &mvp, dr);
+    if (clip) render_skinned_clipped(mesh->vertices, mesh->vertex_count, model->skeleton, &mvp, dr, mode);
+    else      render_skinned(mesh->vertices, mesh->vertex_count, model->skeleton, &mvp, mode);
     dc_zone_leave(zone);
     g_stats.verts_skin += mesh->vertex_count;
     return 1;
@@ -2180,7 +2283,7 @@ static void draw_blocks_list(DMSModel* model, shz_vec3_t pos, float scale,
     if (g_glow_only) g_lit = 0;
     /* Cel shaded solid meshes go out with their baked colours; draw_cel lays
      * the light over them */
-    if (g_cel_bands && target_list == PVR_LIST_OP_POLY && !g_add) g_lit = 0;
+    if (dc_model_cel_on(model) && target_list == PVR_LIST_OP_POLY && !g_add) g_lit = 0;
     const shz_mat4x4_t* pv = dc_camera_get_pv(cam);
     const WorldFrustum* fr = dc_camera_get_frustum(cam);
     alignas(32) shz_mat4x4_t mvp;
@@ -2357,8 +2460,28 @@ static void draw_skinned_list(DMSModel* model, shz_vec3_t pos, float scale,
             dc_list_begin(target_list);
             dr = dc_dr_state();
         }
-        draw_skinned_mesh(mesh, model, pos, scale, yaw, stretch, rot, cam, dr);
+        draw_skinned_mesh(mesh, model, pos, scale, yaw, stretch, rot, cam, dr, PASS_MESH);
     }
+
+    /* The solid meshes again: the outline in their own list, the cel bands
+     * over them in the TR list */
+    if (g_add || g_glow_only) return;
+    int pass = target_list == PVR_LIST_OP_POLY && model->ink_width > 0.0f ? PASS_INK
+             : target_list == PVR_LIST_TR_POLY && dc_model_cel_on(model)  ? PASS_CEL : PASS_MESH;
+    if (pass == PASS_MESH) return;
+    int zone = dc_zone_enter(DC_ZONE_CEL);
+    for (uint32_t m = 0; m < model->mesh_count; m++) {
+        DMSMesh* mesh = &model->meshes[m];
+        if (mesh->hidden || (mesh->material_flags & (0x3 | DMS_MAT_COLLISION_ONLY | DMS_MAT_MARKER))) continue;
+        if (model->vol_on == m + 1) continue;
+        if (pass == PASS_INK && (mesh->material_flags & DMS_MAT_DOUBLE_SIDED)) continue;
+        if (!dr) {
+            dc_list_begin(target_list);
+            dr = dc_dr_state();
+        }
+        draw_skinned_mesh(mesh, model, pos, scale, yaw, stretch, rot, cam, dr, pass);
+    }
+    dc_zone_leave(zone);
 }
 
 void dc_model_draw_list_rotated(DMSModel* model, shz_vec3_t pos, float scale,
@@ -2805,10 +2928,6 @@ static const DMSVertex* cel_vertices(const DMSMesh* mesh, uint32_t argb) {
         g_cel_verts_size = g_cel_verts ? mesh->vertex_count : 0;
         if (!g_cel_verts) return NULL;
     }
-    /* Onto the middle of the first and last texels, so 0 and full light land
-     * inside the ramp */
-    const float k = (CEL_RAMP_W - 1.0f) / (CEL_RAMP_W * 127.0f);
-    const float u0 = 0.5f / CEL_RAMP_W;
     const DMSVertex* src = mesh_verts(mesh);
     DMSVertex* dst = g_cel_verts;
     for (uint32_t i = 0; i < mesh->vertex_count; i++) {
@@ -2816,7 +2935,7 @@ static const DMSVertex* cel_vertices(const DMSMesh* mesh, uint32_t argb) {
         dst[i].x = src[i].x;
         dst[i].y = src[i].y;
         dst[i].z = src[i].z;
-        dst[i].u = u0 + catch_light(&src[i], &g_ml[0]) * k;
+        dst[i].u = CEL_U0 + catch_light(&src[i], &g_ml[0]) * CEL_UK;
         dst[i].v = 0.5f;
         dst[i].argb = argb;
         dst[i].flags = src[i].flags;
@@ -2824,13 +2943,9 @@ static const DMSVertex* cel_vertices(const DMSMesh* mesh, uint32_t argb) {
     return dst;
 }
 
-static uint32_t colour_byte(float c) {
-    return c >= 1.0f ? 255 : c <= 0.0f ? 0 : (uint32_t)(c * 255.0f);
-}
-
 static void draw_cel(DMSModel* model, shz_vec3_t pos, float scale, float yaw,
                      const float* rot, const DCCamera* cam, int target_list) {
-    if (!g_cel_bands || target_list != PVR_LIST_TR_POLY) return;
+    if (!dc_model_cel_on(model) || target_list != PVR_LIST_TR_POLY) return;
     if (g_glow_only || !model->opaque_count) return;
 
     shz_sincos_t sc = shz_sincosf(yaw);
@@ -2839,11 +2954,7 @@ static void draw_cel(DMSModel* model, shz_vec3_t pos, float scale, float yaw,
     if (!g_lit) return;
     g_lit = 0;   /* the colour is in the ramp, not the vertices */
 
-    /* The light's colour, which the ramp is modulated by */
-    uint32_t argb = 0xFFFFFFFFu;
-    if (g_light.r > 0.0f || g_light.g > 0.0f || g_light.b > 0.0f)
-        argb = 0xFF000000u | (colour_byte(g_light.r) << 16) |
-               (colour_byte(g_light.g) << 8) | colour_byte(g_light.b);
+    uint32_t argb = cel_argb();
 
     const WorldFrustum* fr = dc_camera_get_frustum(cam);
     alignas(32) shz_mat4x4_t mvp;
@@ -2904,6 +3015,79 @@ static void draw_cel(DMSModel* model, shz_vec3_t pos, float scale, float yaw,
  * Animation
  * ================================================================ */
 
+/* One bone's place in a clip, between two of its frames */
+static DMSTransform clip_pose(const DMSSkeleton* sk, const DMSAnimation* anim, int bone,
+                              int frame, int next, float alpha) {
+    int j = !anim ? -1 : sk->animBone ? sk->animBone[bone] : bone;
+    if (j < 0) return sk->bones[bone].bindPose;
+    const DMSTransform* a = &anim->framePoses[frame * anim->boneCount + j];
+    const DMSTransform* b = &anim->framePoses[next  * anim->boneCount + j];
+    return (DMSTransform){
+        .translation = shz_vec3_lerp(a->translation, b->translation, alpha),
+        .rotation    = shz_quat_nlerp(a->rotation, b->rotation, alpha),
+        .scale       = shz_vec3_lerp(a->scale, b->scale, alpha),
+    };
+}
+
+/* Two different poses mixed: their quaternions may be on opposite sides, which
+ * would turn the bone the long way round */
+static DMSTransform pose_mix(DMSTransform a, DMSTransform b, float t) {
+    float d = a.rotation.w * b.rotation.w + a.rotation.x * b.rotation.x +
+              a.rotation.y * b.rotation.y + a.rotation.z * b.rotation.z;
+    if (d < 0.0f) b.rotation = shz_quat_init(-b.rotation.w, -b.rotation.x, -b.rotation.y, -b.rotation.z);
+    return (DMSTransform){
+        .translation = shz_vec3_lerp(a.translation, b.translation, t),
+        .rotation    = shz_quat_nlerp(a.rotation, b.rotation, t),
+        .scale       = shz_vec3_lerp(a.scale, b.scale, t),
+    };
+}
+
+static float ease(float t) { return t * t * (3.0f - 2.0f * t); }
+
+typedef struct { const DMSAnimation* anim; int frame, next; float alpha; } LayerAt;
+
+/* The layer moved along; false when none of it shows */
+static bool layer_step(DMSSkeleton* sk, float dt, LayerAt* at) {
+    if (sk->layerStep == 0.0f) return false;
+    sk->layerWeight += sk->layerStep * dt;
+    if (sk->layerWeight > 1.0f) sk->layerWeight = 1.0f;
+    if (sk->layerWeight <= 0.0f) {
+        sk->layerWeight = 0.0f;
+        if (sk->layerStep < 0.0f) sk->layerStep = 0.0f;
+        return false;
+    }
+    const DMSAnimation* anim = &sk->animations[sk->layerAnim];
+    *at = (LayerAt){ .anim = anim };
+    if (anim->frameCount < 2 || anim->duration <= 0.0f) return true;
+    sk->layerTime += dt;
+    while (sk->layerTime >= anim->duration) sk->layerTime -= anim->duration;
+    while (sk->layerTime < 0.0f) sk->layerTime += anim->duration;
+    float f = sk->layerTime / anim->duration * (float)(anim->frameCount - 1);
+    at->frame = (int)f;
+    if (at->frame > anim->frameCount - 2) at->frame = anim->frameCount - 2;
+    at->next  = at->frame + 1;
+    at->alpha = f - (float)at->frame;
+    return true;
+}
+
+/* The layer over a bone's pose. Its first bone is turned to point, in the
+ * model, the way it does in the layer's clip: that clip's turns down to it,
+ * with the turns the bones above it have now taken back out. */
+static DMSTransform layer_over(const DMSSkeleton* sk, int bone, DMSTransform pose, const LayerAt* at) {
+    DMSTransform over = clip_pose(sk, at->anim, bone, at->frame, at->next, at->alpha);
+    if (bone == sk->layerBone) {
+        shz_quat_t now = shz_quat_identity();
+        for (int p = sk->bones[bone].parent; p >= 0; p = sk->bones[p].parent) {
+            over.rotation = shz_quat_mult(clip_pose(sk, at->anim, p, at->frame, at->next, at->alpha).rotation,
+                                          over.rotation);
+            now = shz_quat_mult(sk->bones[p].localPose.rotation, now);
+        }
+        over.rotation = shz_quat_mult(shz_quat_conjugate(now), over.rotation);
+        over.translation = pose.translation;
+    }
+    return pose_mix(pose, over, ease(sk->layerWeight));
+}
+
 static void update_skeleton(DMSSkeleton* sk, float delta_time) {
     if (!sk) return;
 
@@ -2930,21 +3114,22 @@ static void update_skeleton(DMSSkeleton* sk, float delta_time) {
         alpha = frame_f - (float)frame;
     }
 
+    float fade = 1.0f;          /* how much of the clip shows over the pose blended from */
+    if (sk->fadeLeft > 0.0f) {
+        sk->fadeLeft -= delta_time;
+        if (sk->fadeLeft > 0.0f) fade = ease(1.0f - sk->fadeLeft / sk->fadeTime);
+    }
+    LayerAt layer;
+    bool layered = layer_step(sk, delta_time, &layer);
+
     /* Interpolate each bone's local pose and build world matrices */
     for (int i = 0; i < sk->boneCount; i++) {
         DMSBone* bone = &sk->bones[i];
 
         /* Shared clips are another skeleton's: this bone's there, by name */
-        int j = !anim ? -1 : sk->animBone ? sk->animBone[i] : i;
-        DMSTransform* curr = j >= 0 ? &anim->framePoses[frame * anim->boneCount + j] : &bone->bindPose;
-        DMSTransform* nxt  = j >= 0 ? &anim->framePoses[next  * anim->boneCount + j] : &bone->bindPose;
-
-        bone->localPose.translation =
-            shz_vec3_lerp(curr->translation, nxt->translation, alpha);
-        bone->localPose.scale =
-            shz_vec3_lerp(curr->scale, nxt->scale, alpha);
-        bone->localPose.rotation =
-            shz_quat_nlerp(curr->rotation, nxt->rotation, alpha);
+        bone->localPose = clip_pose(sk, anim, i, frame, next, alpha);
+        if (fade < 1.0f) bone->localPose = pose_mix(sk->fadeFrom[i], bone->localPose, fade);
+        if (layered && bone->layered) bone->localPose = layer_over(sk, i, bone->localPose, &layer);
 
         shz_xmtrx_init_scale(bone->localPose.scale.x,
                              bone->localPose.scale.y,
@@ -3022,6 +3207,43 @@ void dc_model_set_anim(DMSModel* model, int anim_index) {
     model->skeleton->currentAnim = anim_index;
     model->skeleton->currentTime = 0.0f;
     model->skeleton->loops = 0;
+    model->skeleton->fadeLeft = 0.0f;
+}
+
+void dc_model_blend_anim(DMSModel* model, int anim_index, float seconds) {
+    DMSSkeleton* sk = model ? model->skeleton : NULL;
+    if (!sk || anim_index < 0 || anim_index >= sk->animCount) return;
+    if (!sk->fadeFrom) sk->fadeFrom = malloc(sk->boneCount * sizeof(DMSTransform));
+    sk->currentAnim = anim_index;
+    sk->currentTime = 0.0f;
+    sk->loops = 0;
+    sk->fadeLeft = 0.0f;
+    if (!sk->fadeFrom || seconds <= 0.0f) return;
+    for (int i = 0; i < sk->boneCount; i++) sk->fadeFrom[i] = sk->bones[i].localPose;
+    sk->fadeTime = sk->fadeLeft = seconds;
+}
+
+bool dc_model_set_layer(DMSModel* model, const char* bone, int anim_index, float seconds) {
+    DMSSkeleton* sk = model ? model->skeleton : NULL;
+    if (!sk) return false;
+    float step = 1.0f / (seconds > 0.001f ? seconds : 0.001f);
+    if (anim_index < 0) {
+        if (sk->layerStep != 0.0f) sk->layerStep = -step;
+        return true;
+    }
+    if (anim_index >= sk->animCount || !bone) return false;
+    int b = 0;
+    while (b < sk->boneCount && strcmp(sk->bones[b].name, bone)) b++;
+    if (b == sk->boneCount) return false;
+    if (b != sk->layerBone || anim_index != sk->layerAnim) sk->layerWeight = 0.0f;
+    if (sk->layerWeight <= 0.0f) sk->layerTime = 0.0f;
+    sk->layerBone = b;
+    sk->layerAnim = anim_index;
+    sk->layerStep = step;
+    /* A bone always comes after the one above it */
+    for (int i = 0; i < sk->boneCount; i++)
+        sk->bones[i].layered = i == b || (sk->bones[i].parent >= 0 && sk->bones[sk->bones[i].parent].layered);
+    return true;
 }
 
 float dc_model_anim_length(const DMSModel* model, int anim_index) {
@@ -3075,6 +3297,8 @@ bool dc_model_share_anims(DMSModel* model, const DMSModel* from) {
     sk->currentAnim = 0;
     sk->currentTime = 0.0f;
     sk->loops = 0;
+    sk->fadeLeft = 0.0f;
+    sk->layerStep = sk->layerWeight = 0.0f;
     return true;
 }
 
@@ -4044,7 +4268,8 @@ void dc_model_draw_shadow(DMSModel* model, shz_vec3_t pos, float scale, float ya
         g_stats.tris_drawn += mesh->tri_count;
         if (model->skeleton) {
             g_stats.verts_xformed += mesh->vertex_count;
-            render_skinned(mesh->vertices, mesh->vertex_count, model->skeleton, &mvp, dr);
+            render_skinned(mesh->vertices, mesh->vertex_count, model->skeleton, &mvp,
+                           g_lit ? SKIN_LIT : g_tint_on ? SKIN_TINT : SKIN_PLAIN);
         } else {
             g_stats.verts_clipped += mesh->vertex_count;
             shz_xmtrx_load_4x4(&mvp);
@@ -4540,6 +4765,7 @@ void dc_model_free(DMSModel* model) {
     if (model->skeleton) {
         DMSSkeleton* sk = model->skeleton;
         if (sk->bones) free(sk->bones);
+        free(sk->fadeFrom);
         free(sk->animBone);
         if (sk->animations && !sk->animBone) {
             for (int i = 0; i < sk->animCount; i++) {

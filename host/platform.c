@@ -138,8 +138,10 @@ static void pad_read(SDL_Gamepad* g, cont_state_t* s) {
     int x = axis8(g, SDL_GAMEPAD_AXIS_LEFTX), y = axis8(g, SDL_GAMEPAD_AXIS_LEFTY);
     if (abs(x) > abs(s->joyx)) s->joyx = x;
     if (abs(y) > abs(s->joyy)) s->joyy = y;
-    s->joy2x = axis8(g, SDL_GAMEPAD_AXIS_RIGHTX);
-    s->joy2y = axis8(g, SDL_GAMEPAD_AXIS_RIGHTY);
+    int x2 = axis8(g, SDL_GAMEPAD_AXIS_RIGHTX);
+    if (abs(x2) > abs(s->joy2x)) s->joy2x = x2;
+    int y2 = axis8(g, SDL_GAMEPAD_AXIS_RIGHTY);
+    if (abs(y2) > abs(s->joy2y)) s->joy2y = y2;
     unsigned lt = SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) / 128;
     unsigned rt = SDL_GetGamepadAxis(g, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) / 128;
     if (lt > s->ltrig) s->ltrig = lt > 255 ? 255 : lt;
@@ -190,15 +192,20 @@ static cont_state_t* port1(void) {
     if (keys[SDL_SCANCODE_S]) state.buttons |= CONT_DPAD_DOWN;
     if (keys[SDL_SCANCODE_A]) state.buttons |= CONT_DPAD_LEFT;
     if (keys[SDL_SCANCODE_D]) state.buttons |= CONT_DPAD_RIGHT;
-    if (keys[SDL_SCANCODE_SPACE]) state.buttons |= CONT_A;
+    /* The right mouse button too: many keyboards lose Space with Shift and W down */
+    if (keys[SDL_SCANCODE_SPACE] || (SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_RMASK))
+        state.buttons |= CONT_A;
     if (keys[SDL_SCANCODE_R]) state.buttons |= CONT_Y;
     /* Fire in a shooter: left Ctrl or the left mouse button */
     if (keys[SDL_SCANCODE_LCTRL] || (SDL_GetMouseState(NULL, NULL) & SDL_BUTTON_LMASK))
         state.buttons |= CONT_B;
+    if (keys[SDL_SCANCODE_F]) state.buttons |= CONT_X;
     state.joyx = 100 * (keys[SDL_SCANCODE_RIGHT] - keys[SDL_SCANCODE_LEFT]);
     state.joyy = 100 * (keys[SDL_SCANCODE_DOWN] - keys[SDL_SCANCODE_UP]);
-    state.rtrig = keys[SDL_SCANCODE_LSHIFT] ? 255 : 0;
+    state.rtrig = keys[SDL_SCANCODE_LSHIFT] || keys[SDL_SCANCODE_RSHIFT] ? 255 : 0;
     state.ltrig = keys[SDL_SCANCODE_Q] ? 255 : 0;
+    state.joy2x = 100 * (keys[SDL_SCANCODE_L] - keys[SDL_SCANCODE_J]);
+    state.joy2y = 100 * (keys[SDL_SCANCODE_K] - keys[SDL_SCANCODE_I]);
     if (use_pads && !done) pad_read(pads[0], &state);
     if (!headless) SDL_Delay(1);
     return &state;
@@ -247,7 +254,7 @@ int main(int argc, char** argv) {
     }
     if (use_pads) pads_refresh();
     if (!headless && pvr_host_open("DMS — desktop preview", 1)) { SDL_Quit(); return 1; }
-    puts("DMS preview: WASD move, arrows look, Space jump, Shift sprint, R reset, Escape exit; or a gamepad");
+    puts("DMS preview: WASD move, arrows look, IJKL second stick, Space/right click A, Ctrl/click B, F X, R Y, Q/Shift triggers, Escape exit; or a gamepad");
     int result = dms_game_main(argc, argv);
     pvr_host_close();
     SDL_Quit();

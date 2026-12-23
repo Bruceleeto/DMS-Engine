@@ -89,14 +89,16 @@ void dc_draw_ex(DMSModel* model, const DCDrawOpts* opts);
  *
  * A skinned model takes it too: the light is turned into each bone's space
  * once per run of vertices on that bone, so the loop pays the same dot as a
- * static mesh and nothing more. Its rim light and cel bands are not done.
+ * static mesh and nothing more. Its rim light is not done.
  *
  * Cel shaded, the light comes in flat steps with sharp edges between them:
  *
  *     dc_set_light(&(DCLight){ .pos = torch, .range = 300.0f, .bands = 3 });
  *
- * Textures stay. Solid meshes get it; cutout and see-through meshes keep the
- * smooth light. It costs a second pass over each solid mesh, in the TR list. */
+ * Textures stay. Solid meshes get it, moving or not; see-through meshes keep
+ * the smooth light, cutout ones too, though on an animated model their vertices
+ * take the same steps. It costs a second pass over each solid mesh, in the TR
+ * list; dc_model_set_cel() leaves a model out. */
 void dc_set_light(const DCLight* light);
 
 /* More than one at once, up to DC_MAX_LIGHTS (4): a sun and a torch, four

@@ -702,7 +702,7 @@ static bool model_uses_list(const DMSModel* model, int pvr_list) {
     /* Reflections of solid metallic meshes and cel shading are drawn in the
      * TR list */
     return model->transparent_count != 0 || model->metallic_count != 0 ||
-           (dc_model_cel_on() && model->opaque_count != 0 && !model->skeleton);
+           (model->opaque_count != 0 && dc_model_cel_on(model));
 }
 
 /* The part of the screen the camera draws into (its view), or the whole of

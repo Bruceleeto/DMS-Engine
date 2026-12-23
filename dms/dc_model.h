@@ -189,9 +189,23 @@ typedef struct {
 void dc_model_set_light(const DCLight* light);
 void dc_model_set_lights(const DCLight* lights, int count);
 
-/* Engine use: the light is cel shaded, so solid meshes of static models also
- * draw a pass in the TR list */
-bool dc_model_cel_on(void);
+/* Engine use: the light is cel shaded and this model takes it, so its solid
+ * meshes also draw a pass in the TR list */
+bool dc_model_cel_on(const DMSModel* model);
+
+/* Leaves a model out of the light's cel bands (on false), or back in. All are
+ * in to begin with. A toon character on a smooth level: the level is spared a
+ * second pass over most of the screen. */
+void dc_model_set_cel(DMSModel* model, bool on);
+
+/* A line round an animated model's solid meshes, this wide in the model's own
+ * units; 0 takes it off. The model again, a little fatter, seen from inside:
+ * it costs the vertices a second time and next to nothing to fill. Its corners
+ * need smooth normals or the line splits there. Double-sided meshes get none.
+ *
+ *     dc_model_set_outline(hero, 0.01f, 0xFF000000);
+ */
+void dc_model_set_outline(DMSModel* model, float width, uint32_t color);
 
 /* ================================================================
  * Markers
@@ -239,6 +253,28 @@ void dc_model_pose_from_bones(DMSModel* model);
 
 /* Set current animation by index. Resets time to 0. */
 void dc_model_set_anim(DMSModel* model, int anim_index);
+
+/* The same, but moving into the clip over so many seconds from however the
+ * model is standing now, so a walk turns into a run without a snap. Again in
+ * the middle of a blend is fine. The clip starts from its beginning, also when
+ * it is the one already playing. 0.1 to 0.2 suits most moves. It costs one
+ * more interpolation a bone, and only while it blends.
+ *
+ *     if (dc_model_get_anim(hero) != run) dc_model_blend_anim(hero, run, 0.15f);
+ */
+void dc_model_blend_anim(DMSModel* model, int anim_index, float seconds);
+
+/* A second clip playing on one bone and everything below it, over whatever the
+ * rest of the model is doing: an arm holding up a torch while the legs walk,
+ * run or jump. The bone points the way it does in that clip however the body
+ * under it leans, so what it aims stays aimed. It comes in over so many
+ * seconds; anim_index -1 takes it away again over as many. One at a time.
+ * False if there is no such bone or clip.
+ *
+ *     dc_model_set_layer(hero, "lhumerus", dc_model_anim_index(hero, "Torch_Hold"), 0.2f);
+ *     dc_model_set_layer(hero, NULL, -1, 0.2f);       // put away
+ */
+bool dc_model_set_layer(DMSModel* model, const char* bone, int anim_index, float seconds);
 
 /* Get current animation index, or -1 if no skeleton. */
 int dc_model_get_anim(DMSModel* model);

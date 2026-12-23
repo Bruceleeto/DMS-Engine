@@ -30,18 +30,26 @@
 
 /* Transform: 40 bytes on disk — matches converter's WriteDMSTransform
  *   translation (vec3, 12) + rotation (quat WXYZ, 16) + scale (vec3, 12)
+ * On the PC sh4zam's quat is an SSE vector, 16-aligned, which would pad this.
  */
-typedef struct {
+#ifdef DMS_HOST
+#define DMS_AS_ON_DISK __attribute__((packed, aligned(4)))
+#else
+#define DMS_AS_ON_DISK
+#endif
+typedef struct DMS_AS_ON_DISK {
     shz_vec3_t translation;
     shz_quat_t rotation;    /* WXYZ order — SH4ZAM native */
     shz_vec3_t scale;
 } DMSTransform;
+_Static_assert(sizeof(DMSTransform) == 40, "DMSTransform must match the converter");
 
 typedef struct {
     char name[64];
     int  parent;
     bool skinned;           /* owns vertices: a control or IK bone does not, and
                              * it can sit anywhere, so it stays out of the bounds */
+    bool layered;           /* the layer's bone or one below it */
     DMSTransform bindPose;
     DMSTransform localPose;
     shz_mat4x4_t worldPose          __attribute__((aligned(32)));
@@ -68,6 +76,12 @@ typedef struct {
     int          *animBone;     /* dc_model_share_anims(): each bone's in the clips'
                                  * skeleton, -1 for none (it keeps its rest pose);
                                  * NULL when the clips are its own */
+    DMSTransform *fadeFrom;     /* dc_model_blend_anim(): each bone as it was then */
+    float         fadeTime, fadeLeft;       /* the blend's length, and what is left of it */
+    int           layerBone, layerAnim;     /* dc_model_set_layer() */
+    float         layerTime;
+    float         layerWeight, layerStep;   /* how much of it shows, and how fast that
+                                             * changes (a second; below 0 going away) */
 } DMSSkeleton;
 
 /* ================================================================
@@ -200,6 +214,9 @@ typedef struct DMSModel {
     uint32_t     vol_shape;         /* the mesh that is the shape */
     uint32_t     vol_on;            /* the mesh it shows through */
     uint32_t     vol_inside;        /* the texture it shows there */
+    bool         no_cel;            /* dc_model_set_cel(): smooth light whatever the bands */
+    float        ink_width;         /* dc_model_set_outline(), 0 for none */
+    uint32_t     ink_color;
 } DMSModel;
 
 /* ================================================================
