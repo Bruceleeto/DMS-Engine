@@ -11,6 +11,7 @@
 # make           convert assets into pc/ and build build/<name>/<name>.elf
 # make run       send the ELF with dc-tool, serving pc/ as /pc
 # make flycast   build the disc image and open it in Flycast
+# make testcast  open the ELF in testcast, serving pc/ as /pc: no disc needed
 # make disc      build build/<name>/<name>.cdi with pc/ as the disc root
 # make assets    convert assets/ only
 # make clean     remove build/<name>/      make assets-clean   remove pc/
@@ -40,7 +41,7 @@ CDI := $(OUT)/$(NAME).cdi
 
 LIBS = -lsh4zam -lkosutils -lm -Wl,--gc-sections
 
-.PHONY: all assets assets-clean clean run disc flycast dist host host-run shot check
+.PHONY: all assets assets-clean clean run disc flycast testcast dist host host-run shot check
 all: assets $(ELF)
 
 # The engine is built once for every project (build/dms/); the project's own
@@ -68,6 +69,11 @@ disc: all
 FLYCAST ?= flycast
 flycast: disc
 	$(FLYCAST) $(CDI)
+
+# The ELF in testcast, a Flycast that takes -pc <folder> (TESTCAST=/path/to/it if elsewhere)
+TESTCAST ?= $(DMS_ROOT)/testcast
+testcast: all
+	$(TESTCAST) $(ELF) -pc $(CURDIR)/$(PC)
 
 dist: $(ELF)
 	$(KOS_STRIP) $(ELF)

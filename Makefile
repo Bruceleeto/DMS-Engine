@@ -20,7 +20,7 @@ $(NAMES): engine
 	$(MAKE) -C $(call dir_of,$@)
 engine:
 	$(MAKE) -f mk/engine.mk
-TARGETS  := run disc flycast assets clean assets-clean dist host host-run shot check edit scene-shot
+TARGETS  := run disc flycast testcast assets clean assets-clean dist host host-run shot check edit scene-shot
 $(foreach n,$(NAMES),$(foreach t,$(TARGETS),$(eval $(n)/$(t): ; $$(MAKE) -C $(call dir_of,$(n)) $(t))))
 
 converter:

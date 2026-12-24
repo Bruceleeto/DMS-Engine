@@ -22,3 +22,6 @@ examples/rail_shooter/assets/city/
 
 # Valve's assets brought into any project from the Source tab: not for the repo
 **/assets/gmod/
+
+# Testcast, kept here locally
+/testcast

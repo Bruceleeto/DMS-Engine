@@ -28,6 +28,7 @@ the repo root:
 | `make teapot/run` | Sends the ELF with `dc-tool`, serving `pc/` as `/pc/` |
 | `make teapot/disc` | Packs the same ELF as `run` into `build/teapot/teapot.cdi` with `pc/` as the disc root (needs `mkdcdisc`); assets under `/pc/` are found at `/cd/`, so nothing is recompiled |
 | `make teapot/flycast` | Builds the disc image and opens it in Flycast (`FLYCAST=...` if it is not on the PATH) |
+| `make teapot/testcast` | Builds and opens the ELF in `./testcast`, a Flycast that takes `-pc <folder>`; no disc image (`TESTCAST=...` if it is elsewhere) |
 | `make teapot/assets` | Converts assets only |
 | `make teapot/clean`, `make teapot/assets-clean` | Removes `build/teapot/` or `pc/` |
 | `make all` / `make list` | Builds or lists every project |
