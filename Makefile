@@ -7,7 +7,7 @@
 # make converter        build the .glb -> .dms converter
 # make editor           build the scene editor (make <name>/edit opens it)
 
-PROJECTS := $(patsubst %/Makefile,%,$(wildcard examples/*/Makefile games/*/Makefile))
+PROJECTS := $(patsubst %/Makefile,%,$(wildcard examples/*/Makefile))
 NAMES    := $(notdir $(PROJECTS))
 dir_of    = $(filter %/$(1),$(PROJECTS))
 

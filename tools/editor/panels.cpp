@@ -556,7 +556,7 @@ void panel_project() {
         if (folders.count(LIB_ROOT)) {
             bool lopen = ImGui::TreeNodeEx("##lib", ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_OpenOnArrow |
                                            (cwd == LIB_ROOT ? ImGuiTreeNodeFlags_Selected : 0), ICON_IMPORT "  Library");
-            ui::tooltip("The .glb of the other examples and games: drag one into the scene to import it");
+            ui::tooltip("The .glb of the other examples: drag one into the scene to import it");
             if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen()) cwd = LIB_ROOT;
             if (lopen) { folder_tree(LIB_ROOT); ImGui::TreePop(); }
         }

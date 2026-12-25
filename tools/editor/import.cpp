@@ -1,5 +1,5 @@
 /* Models from elsewhere into the open project: the Library (every .glb in
- * the other examples and games) and files dropped on the window.
+ * the other examples) and files dropped on the window.
  *
  * A .glb is copied to assets/<stem>/ (a new folder if one by that name holds
  * a different file), with any files it names by uri; make converts it to
@@ -220,22 +220,20 @@ std::vector<std::string> ed_library() {
     std::vector<std::string> out;
     std::string mine = real(ed.project);
     if (!mine.empty() && mine.back() == '/') mine.pop_back();
-    for (const char* group : { "examples", "games" }) {
-        DIR* d = opendir((ed.root + group).c_str());
-        if (!d) continue;
-        std::vector<std::string> names;
-        while (dirent* e = readdir(d))
-            if (e->d_name[0] != '.') names.push_back(e->d_name);
-        closedir(d);
-        std::sort(names.begin(), names.end());
-        for (auto& n : names) {
-            std::string proj = ed.root + group + "/" + n;
-            if (real(proj) == mine) continue;
-            std::vector<std::string> found;
-            scan_glbs(proj + "/assets", std::string(group) + "/" + n + "/assets/", found);
-            std::sort(found.begin(), found.end());
-            out.insert(out.end(), found.begin(), found.end());
-        }
+    DIR* d = opendir((ed.root + "examples").c_str());
+    if (!d) return out;
+    std::vector<std::string> names;
+    while (dirent* e = readdir(d))
+        if (e->d_name[0] != '.') names.push_back(e->d_name);
+    closedir(d);
+    std::sort(names.begin(), names.end());
+    for (auto& n : names) {
+        std::string proj = ed.root + "examples/" + n;
+        if (real(proj) == mine) continue;
+        std::vector<std::string> found;
+        scan_glbs(proj + "/assets", "examples/" + n + "/assets/", found);
+        std::sort(found.begin(), found.end());
+        out.insert(out.end(), found.begin(), found.end());
     }
     return out;
 }

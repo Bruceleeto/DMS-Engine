@@ -636,28 +636,27 @@ static void switch_project(const std::string& dir) {
     ed_log("Cannot start the editor on %s", dir.c_str());
 }
 
-/* Every project the build knows: examples/x and games/x with a Makefile */
+/* Every project the build knows: examples/x with a Makefile */
 static std::vector<std::string> projects() {
     namespace fs = std::filesystem;
     std::vector<std::string> out;
     std::error_code ec;
-    for (const char* top : { "games", "examples" })
-        for (const auto& d : fs::directory_iterator(ed.root + top, ec))
-            if (fs::exists(d.path() / "Makefile", ec)) out.push_back(std::string(top) + "/" + d.path().filename().string());
+    for (const auto& d : fs::directory_iterator(ed.root + "examples", ec))
+        if (fs::exists(d.path() / "Makefile", ec)) out.push_back("examples/" + d.path().filename().string());
     std::sort(out.begin(), out.end());
     return out;
 }
 
-/* games/<name>, a copy of examples/freecam (its game code, its scene), then
+/* examples/<name>, a copy of examples/freecam (its game code, its scene), then
  * opened. An error, or "" */
 static std::string new_project(const std::string& name) {
     namespace fs = std::filesystem;
     if (name.empty()) return "Give it a name";
     for (char c : name)
         if (!isalnum((unsigned char)c) && c != '_' && c != '-') return "Letters, digits, - and _ only";
-    std::string from = ed.root + "examples/freecam/", to = ed.root + "games/" + name + "/";
+    std::string from = ed.root + "examples/freecam/", to = ed.root + "examples/" + name + "/";
     std::error_code ec;
-    if (fs::exists(to, ec)) return "games/" + name + " is there already";
+    if (fs::exists(to, ec)) return "examples/" + name + " is there already";
     fs::create_directories(to, ec);
     for (const char* f : { "Makefile", "main.c" }) fs::copy_file(from + f, to + f, ec);
     if (!ec) fs::copy(from + "assets", to + "assets", fs::copy_options::recursive, ec);
@@ -668,7 +667,7 @@ static std::string new_project(const std::string& name) {
         fclose(f);
     }
     switch_project(to);
-    return "Cannot start the editor on games/" + name;
+    return "Cannot start the editor on examples/" + name;
 }
 
 static void menu_bar(bool* quit) {
@@ -747,7 +746,7 @@ static void menu_bar(bool* quit) {
         ImGui::SetNextItemWidth(280);
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
         bool enter = ImGui::InputText("##name", new_project_name, sizeof(new_project_name), ImGuiInputTextFlags_EnterReturnsTrue);
-        ImGui::TextDisabled("games/%s", new_project_name[0] ? new_project_name : "...");
+        ImGui::TextDisabled("examples/%s", new_project_name[0] ? new_project_name : "...");
         if (!new_project_error.empty()) ImGui::TextColored(ImColor(ui::ERROR), "%s", new_project_error.c_str());
         if (ImGui::Button("Create", ImVec2(136, 0)) || enter) new_project_error = new_project(new_project_name);
         ImGui::SameLine();

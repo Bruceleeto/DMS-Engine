@@ -9,8 +9,7 @@ converted from `.glb` to the engine's `.dms` format with the converter in
 | Folder | What it is |
 |---|---|
 | `dms/` | The engine. Projects include it as `#include "dms/dc_engine.h"` |
-| `examples/` | One small demo per folder: `main.c`, `assets/`, a 1–3 line `Makefile` |
-| `games/` | Full games (multi-file `src/`) built the same way |
+| `examples/` | The games and demos, one folder each: `main.c` (or `src/`), `assets/`, a short `Makefile` |
 | `host/` | Linux build: the same engine and game code on gpu_pvr (software PVR), with the Dreamcast's heap |
 | `tools/editor/` | Unity-style scene editor (Dear ImGui), drawn by the engine itself |
 | `tools/converter/` | `strippy` (`.glb` → `.dms`) and the `dcaconv` audio submodule |
@@ -56,7 +55,7 @@ include ../../mk/example.mk
 
 Asset conversion is automatic: `.glb` → `.dms`, `.png` → `.dt`, `.wav`/`.mp3` →
 `.dca` (files in `assets/music/` are converted for streaming) and `.bin` is copied.
-Multi-file projects set `SRCS` (see `games/botboy/Makefile`).
+Multi-file projects set `SRCS` (see `examples/botboy/Makefile`).
 
 ### On Linux
 
@@ -98,14 +97,21 @@ by hand, or by Claude, while the editor is open. To check a scene without a
 window, run `dms-editor <project> --scene scenes/main.json --shot out.png`. To
 capture the whole editor, run `dms-editor <project> --ui-shot out.png --select Name`.
 
-## Examples
+## Games
 
 | Project | |
 |---|---|
-| [rail_shooter](examples/rail_shooter/README.md) | On-rails shooter prototype inspired by `test.jpg`: a textured jet flies through an endless generated city. |
-| [picophysics](examples/picophysics/README.md) | Rigid body physics with `dms/picophysics.h`. |
 | [lester](examples/lester/README.md) | A small platform and puzzle game: a torch that shows what is hidden, lava, a slide, physics toys and statues that move when unseen. |
+| [botboy](examples/botboy/README.md) | BotBoy!64 from the N64brew Game Jam 2025, being rewritten on DMS as a test of the engine on a whole game: the menu room, the levels and two player split screen. |
+| [shooter](examples/shooter/README.md) | A first-person shooter trying the engine out: a horde to hold off, ragdolls, a stun gun and a torch on the gun. Its assets are Valve's and are not in the repo; its README says how to bring them in. |
 | [bowling](examples/bowling/README.md) | Ten-pin bowling with picophysics. |
+| [rail_shooter](examples/rail_shooter/README.md) | On-rails shooter prototype inspired by `test.jpg`: a textured jet flies through an endless generated city. |
+
+## Demos
+
+| Project | |
+|---|---|
+| [picophysics](examples/picophysics/README.md) | Rigid body physics with `dms/picophysics.h`. |
 | [race_track](examples/race_track/README.md) | A large racing track with a car, third-person camera and collision. |
 | [1st_person](examples/1st_person/README.md) | First-person walk through a level with collision. |
 | [e1m1](examples/e1m1/README.md) | Free camera through Quake's first level, The Slipgate Complex. |
@@ -126,7 +132,6 @@ capture the whole editor, run `dms-editor <project> --ui-shot out.png --select N
 | [teapot](examples/teapot/README.md) | A chrome teapot over a blurred photo, with bloom: the bright parts of its reflection flare. |
 | [stained](examples/stained/README.md) | A lamp behind a wall shines through a stained glass window onto the floor, after Katana's stained glass sample. |
 | [police](examples/police/README.md) | A police car under a sun, with a paint highlight, a flashing siren, headlights and their beams on the road. |
-| [botboy](games/botboy/README.md) | BotBoy!64 from the N64brew Game Jam 2025, being rewritten on DMS as a test of the engine on a whole game: the menu room, the levels and two player split screen. |
 
 ## Blender settings
 

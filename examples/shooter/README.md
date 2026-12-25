@@ -15,7 +15,7 @@ release, and not in the repo. With Half-Life 2, Left 4 Dead and Garry's Mod inst
 optional) subscribed to in the workshop, bring them in once (the scene, scenes/main.json, is already here):
 
     make -C tools/gmod
-    G=games/shooter/assets
+    G=examples/shooter/assets
     tools/gmod/gmod2glb maps/civilization_defensevmf.bsp --assets $G && rm $G/scenes/civilization_defensevmf.json
     mkdir -p $G/gmod/smg1
     tools/gmod/gmod2glb models/weapons/v_smg1.mdl -o $G/gmod/smg1/smg1.glb --tex 256 --anims @idle01,@fire01,@draw,@reload
