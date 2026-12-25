@@ -19,6 +19,9 @@ converted from `.glb` to the engine's `.dms` format with the converter in
 
 ## Building
 
+Clone with `git clone --recursive`: the converter needs its submodules (in a clone
+made without it, `git submodule update --init`).
+
 Load the KOS environment (`source /opt/toolchains/dc/kos/environ.sh`), then from
 the repo root:
 
@@ -101,6 +104,7 @@ capture the whole editor, run `dms-editor <project> --ui-shot out.png --select N
 |---|---|
 | [rail_shooter](examples/rail_shooter/README.md) | On-rails shooter prototype inspired by `test.jpg`: a textured jet flies through an endless generated city. |
 | [picophysics](examples/picophysics/README.md) | Rigid body physics with `dms/picophysics.h`. |
+| [lester](examples/lester/README.md) | A small platform and puzzle game: a torch that shows what is hidden, lava, a slide, physics toys and statues that move when unseen. |
 | [bowling](examples/bowling/README.md) | Ten-pin bowling with picophysics. |
 | [race_track](examples/race_track/README.md) | A large racing track with a car, third-person camera and collision. |
 | [1st_person](examples/1st_person/README.md) | First-person walk through a level with collision. |

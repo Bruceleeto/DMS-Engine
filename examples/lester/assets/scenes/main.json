@@ -1,0 +1,32 @@
+{
+  "dms_scene": 1,
+  "background": "#34343c",
+  "camera": { "pos": [0, 2, -4], "yaw": 0, "pitch": 12, "fov": 60 },
+  "objects": [
+    { "name": "Level", "model": "level/entrance.dms", "pos": [0, 0, 0] },
+    { "name": "Plants", "model": "level/plants.dms", "pos": [0, 0, 0] },
+    { "name": "Sculpture", "model": "level/sculpture.dms", "pos": [0, 4.35, 46.5] },
+    { "name": "Door", "model": "level/door.dms", "pos": [0, 6, 62.15] },
+    { "name": "Door2", "model": "level/door.dms", "pos": [0, 6, 120.15] },
+    { "name": "Door3", "model": "level/door.dms", "pos": [0, 6, 163.15] },
+    { "name": "Arena", "model": "level/arena.dms", "pos": [0, 0, 0] },
+    { "name": "Block", "model": "level/block.dms", "visible": false },
+    { "name": "Star", "model": "level/star.dms", "visible": false },
+    { "name": "Tunnel", "model": "level/tunnel.dms", "visible": false },
+    { "name": "Landing", "model": "level/landing.dms", "visible": false },
+    { "name": "Godrays", "model": "level/godrays.dms", "visible": false },
+    { "name": "Water", "model": "level/water.dms", "visible": false },
+    { "name": "Crystal", "model": "level/crystal.dms", "visible": false },
+    { "name": "Domino", "model": "level/domino.dms", "visible": false },
+    { "name": "Wreck", "model": "level/wreck.dms", "visible": false },
+    { "name": "Angel", "model": "level/angel.dms", "visible": false },
+    { "name": "Bones", "model": "level/bones.dms", "visible": false },
+    { "name": "Lava", "model": "level/lava.dms", "visible": false },
+    { "name": "LavaGlow", "model": "level/lavaglow.dms", "visible": false },
+    { "name": "Bamboo", "model": "level/bamboo.dms", "pos": [0, 0, 0] },
+    { "name": "Switch", "model": "level/switch.dms", "pos": [-4.7, 7.35, 61.99], "visible": false },
+    { "name": "Lester", "model": "lester/lester.dms", "pos": [0, 0, 0], "rot": [0, 0, 0] },
+    { "name": "Club", "model": "lester/mace.dms", "visible": false },
+    { "name": "Torch", "model": "lester/torch.dms", "visible": false }
+  ]
+}

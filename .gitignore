@@ -25,3 +25,7 @@ examples/rail_shooter/assets/city/
 
 # Testcast, kept here locally
 /testcast
+
+# Lester: the animation packs, and the models his were made from
+/examples/lester/anims/
+/examples/lester/lester_glb/
