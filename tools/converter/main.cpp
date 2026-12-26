@@ -1904,8 +1904,15 @@ bool LoadGLTF(const char *filename) {
               }
             }
 
-            float alpha =
-                (time - times[prevKey]) / (times[nextKey] - times[prevKey]);
+            // The last frame can land a rounding past the last key: hold that
+            // key, or the clip ends on its first pose
+            size_t lastKey = sampler->input->count - 1;
+            if (time >= times[lastKey])
+              prevKey = nextKey = (int)lastKey;
+
+            float alpha = prevKey == nextKey
+                ? 0.0f
+                : (time - times[prevKey]) / (times[nextKey] - times[prevKey]);
             if (alpha < 0.0f)
               alpha = 0.0f;
             if (alpha > 1.0f)
